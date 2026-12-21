@@ -123,9 +123,43 @@ async function callTool(name, args, env) {
   throw new Error(`Unknown tool: ${name}`);
 }
 
+const TEST_PAGE = `<!doctype html>
+<html lang="tr"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Battlegrounds MCP Test</title>
+<style>
+:root{color-scheme:dark}*{box-sizing:border-box}body{margin:0;background:#0b1020;color:#e8edff;font:16px system-ui,sans-serif;min-height:100vh;display:grid;place-items:center;padding:20px}
+main{width:min(100%,560px);background:#151d32;border:1px solid #33415f;border-radius:18px;padding:22px;box-shadow:0 18px 60px #0006}
+h1{font-size:22px;margin:0 0 8px}p{color:#aab7d3;line-height:1.5}label{display:block;margin:18px 0 8px;font-weight:600}
+input{width:100%;padding:13px;border-radius:10px;border:1px solid #465777;background:#0b1326;color:white;font:inherit}
+.actions{display:flex;gap:9px;flex-wrap:wrap;margin-top:14px}button{border:0;border-radius:10px;padding:12px 15px;background:#6d8cff;color:#081127;font-weight:700;font-size:14px}
+button:disabled{opacity:.5}pre{white-space:pre-wrap;overflow-wrap:anywhere;background:#080e1d;padding:14px;border-radius:10px;min-height:90px;color:#c9d7ff}
+small{color:#91a0bf}
+</style></head><body><main>
+<h1>Battlegrounds Chess · MCP Test</h1>
+<p>Bu sayfa yalnızca initialize, ping ve araç listesini test eder. Blender işi başlatmaz. Secret tarayıcıda geçici kullanılır; kaydedilmez.</p>
+<label for="secret">MCP_SHARED_SECRET</label><input id="secret" type="password" autocomplete="off" placeholder="Secret değerini buraya gir">
+<div class="actions"><button data-method="initialize">Initialize</button><button data-method="ping">Ping</button><button data-method="tools/list">Araçları listele</button></div>
+<h3 id="status">Hazır</h3><pre id="output">Henüz test yapılmadı.</pre><small>İşlem bitince secret alanını temizleyebilirsin. Bu sayfayı yalnızca kendi Worker adresinde kullan.</small>
+</main><script>
+const secret=document.getElementById('secret'),out=document.getElementById('output'),status=document.getElementById('status');
+let id=0;
+document.querySelectorAll('button[data-method]').forEach(btn=>btn.addEventListener('click',async()=>{
+ const key=secret.value;if(!key){status.textContent='Secret gerekli';return}
+ const method=btn.dataset.method;const body={jsonrpc:'2.0',id:++id,method};
+ if(method==='initialize')body.params={protocolVersion:'2025-03-26',capabilities:{},clientInfo:{name:'battlegrounds-mcp-test',version:'1.0.0'}};
+ document.querySelectorAll('button').forEach(b=>b.disabled=true);status.textContent='İstek gönderiliyor…';out.textContent='';
+ try{const res=await fetch('/mcp',{method:'POST',headers:{'Content-Type':'application/json','Authorization':'Bearer '+key},body:JSON.stringify(body)});
+ const text=await res.text();let data;try{data=JSON.parse(text)}catch{data=text}
+ status.textContent='HTTP '+res.status+(res.ok?' · Başarılı':' · Hata');out.textContent=typeof data==='string'?data:JSON.stringify(data,null,2);
+ }catch(e){status.textContent='Bağlantı hatası';out.textContent=String(e)}
+ finally{document.querySelectorAll('button').forEach(b=>b.disabled=false)}
+}));
+</script></body></html>`;
+
 export default {
   async fetch(request, env) {
     const url = new URL(request.url);
+    if (url.pathname === "/" && request.method === "GET") return new Response(TEST_PAGE, { headers: { "content-type": "text/html; charset=utf-8", "cache-control": "no-store", "content-security-policy": "default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; connect-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'" } });
     if (url.pathname === "/health") return json({ ok: true, service: "battlegrounds-blender-mcp" });
     if (url.pathname !== "/mcp") return json({ error: "Not found" }, 404);
     if (request.method !== "POST") return new Response("Method not allowed", { status: 405 });
