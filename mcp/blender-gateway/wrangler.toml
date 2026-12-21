@@ -2,6 +2,11 @@ name = "battlegrounds-blender-mcp"
 main = "worker.js"
 compatibility_date = "2026-12-21"
 
+[[d1_databases]]
+binding = "OAUTH_DB"
+database_name = "battlegrounds-mcp-oauth"
+database_id = "211358c5-6b07-49ba-97c2-934476d9583e"
+
 [observability]
 enabled = true
 
