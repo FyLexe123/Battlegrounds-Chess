@@ -32,12 +32,16 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 25
     steps:
-      - name: Checkout latest project
-        uses: actions/checkout@v4
-        with:
-          ref: main
-          fetch-depth: 1
-          persist-credentials: true
+      - name: Checkout latest project (SHA-256 repository)
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: |
+          git init --object-format=sha256
+          git remote add origin "https://github.com/${GITHUB_REPOSITORY}.git"
+          AUTH_HEADER="$(printf 'x-access-token:%s' "$GITHUB_TOKEN" | base64 -w0)"
+          git config http.https://github.com/.extraheader "AUTHORIZATION: basic $AUTH_HEADER"
+          git fetch --no-tags --depth=1 origin refs/heads/main
+          git checkout -B main FETCH_HEAD
 
       - name: Install Blender
         run: |
@@ -73,7 +77,7 @@ jobs:
             echo "No generated changes to save."
           else
             git commit -m "chore(blender): save generated project snapshot"
-            git push
+            git push origin HEAD:main
           fi
 
       - name: Upload downloadable backup artifact
