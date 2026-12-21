@@ -1,35 +1,67 @@
 const REPO = "FyLexe123/Battlegrounds-Chess";
 const WORKFLOW = "blender-assets.yml";
 const API = "https://api.github.com";
+const DEFAULT_SCOPE = "blender:read blender:run offline_access";
+const ALLOWED_SCOPES = new Set(["blender:read", "blender:run", "offline_access"]);
 
 function json(data, status = 200, extra = {}) {
   return new Response(JSON.stringify(data), {
     status,
-    headers: { "content-type": "application/json; charset=utf-8", ...extra },
+    headers: { "content-type": "application/json; charset=utf-8", "cache-control": "no-store", ...extra },
   });
 }
-
-function rpc(id, result) {
-  return json({ jsonrpc: "2.0", id, result });
-}
-
+function rpc(id, result) { return json({ jsonrpc: "2.0", id, result }); }
 function rpcError(id, code, message) {
   return json({ jsonrpc: "2.0", id, error: { code, message } }, 400);
 }
-
 function safeEqual(a, b) {
   if (typeof a !== "string" || typeof b !== "string" || a.length !== b.length) return false;
   let diff = 0;
   for (let i = 0; i < a.length; i++) diff |= a.charCodeAt(i) ^ b.charCodeAt(i);
   return diff === 0;
 }
-
+function b64url(bytes) {
+  let binary = "";
+  for (const byte of bytes) binary += String.fromCharCode(byte);
+  return btoa(binary).replace(/=/g, "").replace(/\+/g, "-").replace(/\//g, "_");
+}
+function fromB64url(value) {
+  const normalized = value.replace(/-/g, "+").replace(/_/g, "/");
+  const padded = normalized + "=".repeat((4 - normalized.length % 4) % 4);
+  const binary = atob(padded);
+  return Uint8Array.from(binary, (c) => c.charCodeAt(0));
+}
+function randomToken(bytes = 32) {
+  return b64url(crypto.getRandomValues(new Uint8Array(bytes)));
+}
+async function sha256(value) {
+  const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(value));
+  return b64url(new Uint8Array(digest));
+}
+function escapeHtml(value) {
+  return String(value).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;").replace(/'/g, "&#39;");
+}
+function html(body, status = 200) {
+  return new Response(body, {
+    status,
+    headers: {
+      "content-type": "text/html; charset=utf-8",
+      "cache-control": "no-store",
+      "x-content-type-options": "nosniff",
+      "referrer-policy": "no-referrer",
+      "content-security-policy": "default-src 'none'; style-src 'unsafe-inline'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'",
+    },
+  });
+}
+function oauthError(error, description, status = 400) {
+  return json({ error, error_description: description }, status, { "cache-control": "no-store", pragma: "no-cache" });
+}
 async function github(env, path, options = {}) {
   const response = await fetch(API + path, {
     ...options,
     headers: {
       accept: "application/vnd.github+json",
-      authorization: `Bearer ${env.GITHUB_TOKEN}`,
+      authorization: "Bearer " + env.GITHUB_TOKEN,
       "x-github-api-version": "2022-11-28",
       "content-type": "application/json",
       ...(options.headers || {}),
@@ -38,9 +70,7 @@ async function github(env, path, options = {}) {
   const body = await response.text();
   let data;
   try { data = body ? JSON.parse(body) : {}; } catch { data = { message: body }; }
-  if (!response.ok) {
-    throw new Error(`GitHub API ${response.status}: ${data.message || "request failed"}`);
-  }
+  if (!response.ok) throw new Error("GitHub API " + response.status + ": " + (data.message || "request failed"));
   return data;
 }
 
@@ -57,16 +87,19 @@ const TOOLS = [
       required: ["task"],
       additionalProperties: false,
     },
+    securitySchemes: [{ type: "oauth2", scopes: ["blender:run"] }],
   },
   {
     name: "blender_get_recent_jobs",
     description: "Returns the five most recent Blender cloud workflow runs and their status.",
     inputSchema: { type: "object", properties: {}, additionalProperties: false },
+    securitySchemes: [{ type: "oauth2", scopes: ["blender:read"] }],
   },
   {
     name: "blender_get_outputs",
     description: "Lists files currently saved in the repository's blender-output folder.",
     inputSchema: { type: "object", properties: {}, additionalProperties: false },
+    securitySchemes: [{ type: "oauth2", scopes: ["blender:read"] }],
   },
 ];
 
@@ -76,40 +109,28 @@ async function callTool(name, args, env) {
     const requestId = typeof args.request_id === "string" && args.request_id.trim()
       ? args.request_id.trim().slice(0, 80)
       : crypto.randomUUID();
-    await github(env, `/repos/${REPO}/actions/workflows/${WORKFLOW}/dispatches`, {
+    await github(env, "/repos/" + REPO + "/actions/workflows/" + WORKFLOW + "/dispatches", {
       method: "POST",
       body: JSON.stringify({
         ref: "main",
         inputs: { task: "generate_starter_board", request_id: requestId },
       }),
     });
-    return {
-      content: [{ type: "text", text: `Blender job queued. Request ID: ${requestId}. Check blender_get_recent_jobs for its status.` }],
-    };
+    return { content: [{ type: "text", text: "Blender job queued. Request ID: " + requestId + ". Check blender_get_recent_jobs for its status." }] };
   }
-
   if (name === "blender_get_recent_jobs") {
-    const data = await github(env, `/repos/${REPO}/actions/workflows/${WORKFLOW}/runs?per_page=5`);
+    const data = await github(env, "/repos/" + REPO + "/actions/workflows/" + WORKFLOW + "/runs?per_page=5");
     const runs = (data.workflow_runs || []).map((run) => ({
-      id: run.id,
-      status: run.status,
-      conclusion: run.conclusion,
-      created_at: run.created_at,
-      url: run.html_url,
-      commit: run.head_sha,
+      id: run.id, status: run.status, conclusion: run.conclusion,
+      created_at: run.created_at, url: run.html_url, commit: run.head_sha,
     }));
     return { content: [{ type: "text", text: JSON.stringify(runs, null, 2) }] };
   }
-
   if (name === "blender_get_outputs") {
     try {
-      const items = await github(env, `/repos/${REPO}/contents/blender-output?ref=main`);
+      const items = await github(env, "/repos/" + REPO + "/contents/blender-output?ref=main");
       const files = (Array.isArray(items) ? items : []).map((item) => ({
-        name: item.name,
-        type: item.type,
-        size: item.size,
-        url: item.html_url,
-        download_url: item.download_url,
+        name: item.name, type: item.type, size: item.size, url: item.html_url, download_url: item.download_url,
       }));
       return { content: [{ type: "text", text: JSON.stringify(files, null, 2) }] };
     } catch (error) {
@@ -119,58 +140,280 @@ async function callTool(name, args, env) {
       throw error;
     }
   }
-
-  throw new Error(`Unknown tool: ${name}`);
+  throw new Error("Unknown tool: " + name);
 }
 
-const TEST_PAGE = `<!doctype html>
-<html lang="tr"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>Battlegrounds MCP Test</title>
-<style>
-:root{color-scheme:dark}*{box-sizing:border-box}body{margin:0;background:#0b1020;color:#e8edff;font:16px system-ui,sans-serif;min-height:100vh;display:grid;place-items:center;padding:20px}
-main{width:min(100%,560px);background:#151d32;border:1px solid #33415f;border-radius:18px;padding:22px;box-shadow:0 18px 60px #0006}
-h1{font-size:22px;margin:0 0 8px}p{color:#aab7d3;line-height:1.5}label{display:block;margin:18px 0 8px;font-weight:600}
-input{width:100%;padding:13px;border-radius:10px;border:1px solid #465777;background:#0b1326;color:white;font:inherit}
-.actions{display:flex;gap:9px;flex-wrap:wrap;margin-top:14px}button{border:0;border-radius:10px;padding:12px 15px;background:#6d8cff;color:#081127;font-weight:700;font-size:14px}
-button:disabled{opacity:.5}pre{white-space:pre-wrap;overflow-wrap:anywhere;background:#080e1d;padding:14px;border-radius:10px;min-height:90px;color:#c9d7ff}
-small{color:#91a0bf}
-</style></head><body><main>
-<h1>Battlegrounds Chess · MCP Test</h1>
-<p>Bu sayfa yalnızca initialize, ping ve araç listesini test eder. Blender işi başlatmaz. Secret tarayıcıda geçici kullanılır; kaydedilmez.</p>
-<label for="secret">MCP_SHARED_SECRET</label><input id="secret" type="password" autocomplete="off" placeholder="Secret değerini buraya gir">
-<div class="actions"><button data-method="initialize">Initialize</button><button data-method="ping">Ping</button><button data-method="tools/list">Araçları listele</button></div>
-<h3 id="status">Hazır</h3><pre id="output">Henüz test yapılmadı.</pre><small>İşlem bitince secret alanını temizleyebilirsin. Bu sayfayı yalnızca kendi Worker adresinde kullan.</small>
-</main><script>
-const secret=document.getElementById('secret'),out=document.getElementById('output'),status=document.getElementById('status');
-let id=0;
-document.querySelectorAll('button[data-method]').forEach(btn=>btn.addEventListener('click',async()=>{
- const key=secret.value;if(!key){status.textContent='Secret gerekli';return}
- const method=btn.dataset.method;const body={jsonrpc:'2.0',id:++id,method};
- if(method==='initialize')body.params={protocolVersion:'2025-03-26',capabilities:{},clientInfo:{name:'battlegrounds-mcp-test',version:'1.0.0'}};
- document.querySelectorAll('button').forEach(b=>b.disabled=true);status.textContent='İstek gönderiliyor…';out.textContent='';
- try{const res=await fetch('/mcp',{method:'POST',headers:{'Content-Type':'application/json','Authorization':'Bearer '+key},body:JSON.stringify(body)});
- const text=await res.text();let data;try{data=JSON.parse(text)}catch{data=text}
- status.textContent='HTTP '+res.status+(res.ok?' · Başarılı':' · Hata');out.textContent=typeof data==='string'?data:JSON.stringify(data,null,2);
- }catch(e){status.textContent='Bağlantı hatası';out.textContent=String(e)}
- finally{document.querySelectorAll('button').forEach(b=>b.disabled=false)}
-}));
-</script></body></html>`;
+async function loadChatGPTClient(clientId) {
+  let clientUrl;
+  try { clientUrl = new URL(clientId); } catch { throw new Error("Unsupported OAuth client."); }
+  if (clientUrl.protocol !== "https:" || clientUrl.hostname !== "chatgpt.com" ||
+      !/^\/oauth\/(?:[A-Za-z0-9_-]+\/)?client\.json$/.test(clientUrl.pathname) ||
+      clientUrl.search || clientUrl.hash) {
+    throw new Error("Only the official ChatGPT OAuth client is allowed.");
+  }
+  const response = await fetch(clientId, { headers: { accept: "application/json" }, redirect: "error" });
+  if (!response.ok) throw new Error("Could not load ChatGPT client metadata.");
+  const metadata = await response.json();
+  if (metadata.client_id !== clientId || !Array.isArray(metadata.redirect_uris) ||
+      !metadata.redirect_uris.length || !Array.isArray(metadata.token_endpoint_auth_methods_supported)) {
+    throw new Error("Invalid ChatGPT client metadata.");
+  }
+  if (metadata.jwks_uri !== "https://chatgpt.com/oauth/jwks.json") {
+    throw new Error("Unexpected ChatGPT signing-key location.");
+  }
+  return metadata;
+}
+
+function allowedResource(value, origin) {
+  return !value || value === origin;
+}
+function scopeString(value) {
+  const requested = (value || DEFAULT_SCOPE).split(/\s+/).filter(Boolean);
+  const unique = [...new Set(requested)];
+  if (!unique.length || unique.some((scope) => !ALLOWED_SCOPES.has(scope))) throw new Error("Unsupported OAuth scope.");
+  return unique.join(" ");
+}
+function hasScope(scope, required) {
+  return new Set((scope || "").split(/\s+/)).has(required);
+}
+function authPage(sessionId, csrf, scope, errorText = "") {
+  const scopeLabels = scope.split(/\s+/).map((s) => ({
+    "blender:read": "Blender işlerinin durumunu ve üretilen dosyaları görüntüleme",
+    "blender:run": "Onaylı Blender üretim görevini başlatma",
+    "offline_access": "Bağlantının yeniden giriş yapmadan sürdürülmesi",
+  }[s] || s));
+  const items = scopeLabels.map((label) => "<li>" + escapeHtml(label) + "</li>").join("");
+  return html("<!doctype html><html lang=\"tr\"><head><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width,initial-scale=1\"><title>Battlegrounds Blender bağlantısı</title><style>:root{color-scheme:dark}*{box-sizing:border-box}body{margin:0;min-height:100vh;display:grid;place-items:center;padding:20px;background:#0b1020;color:#edf2ff;font:16px system-ui,sans-serif}.panel{width:min(100%,480px);padding:26px;border:1px solid #34415f;border-radius:20px;background:#151d32;box-shadow:0 20px 70px #0007}h1{font-size:23px;margin:0 0 8px}p,li{color:#b8c4dc;line-height:1.55}ul{padding-left:22px}label{display:block;margin:20px 0 8px;font-weight:650}input{width:100%;padding:14px;border-radius:11px;border:1px solid #52617f;background:#0b1326;color:white;font:inherit}button{width:100%;margin-top:14px;padding:14px;border:0;border-radius:11px;background:#8da6ff;color:#081127;font-weight:750;font-size:15px}.error{color:#ffb4b4}.note{font-size:13px;color:#92a2c1}</style></head><body><main class=\"panel\"><h1>Battlegrounds Blender</h1><p>ChatGPT, Battlegrounds Chess için aşağıdaki izinleri istiyor:</p><ul>" + items + "</ul>" + (errorText ? "<p class=\"error\">" + escapeHtml(errorText) + "</p>" : "") + "<form method=\"post\" action=\"/authorize/consent\"><input type=\"hidden\" name=\"session\" value=\"" + escapeHtml(sessionId) + "\"><input type=\"hidden\" name=\"csrf\" value=\"" + escapeHtml(csrf) + "\"><label for=\"secret\">MCP_SHARED_SECRET</label><input id=\"secret\" name=\"secret\" type=\"password\" autocomplete=\"current-password\" required><button type=\"submit\">ChatGPT'ye izin ver</button></form><p class=\"note\">Gizli anahtar yalnızca bu bağlantı isteğini doğrulamak için kullanılır; sayfada veya tarayıcı depolamasında saklanmaz.</p></main></body></html>");
+}
+
+async function authorizeStart(request, env, origin) {
+  const url = new URL(request.url);
+  const clientId = url.searchParams.get("client_id") || "";
+  const redirectUri = url.searchParams.get("redirect_uri") || "";
+  const state = url.searchParams.get("state") || "";
+  const challenge = url.searchParams.get("code_challenge") || "";
+  const method = url.searchParams.get("code_challenge_method") || "";
+  const resource = url.searchParams.get("resource") || "";
+  if (url.searchParams.get("response_type") !== "code" || !clientId || !redirectUri || !state ||
+      !/^[A-Za-z0-9._~-]{43,128}$/.test(challenge) || method !== "S256" || !allowedResource(resource, origin)) {
+    return oauthError("invalid_request", "Eksik veya geçersiz OAuth parametresi.");
+  }
+  let metadata;
+  try { metadata = await loadChatGPTClient(clientId); }
+  catch (error) { return oauthError("invalid_client", error.message); }
+  if (!metadata.redirect_uris.includes(redirectUri)) return oauthError("invalid_request", "Redirect URI izinli değil.");
+  const scope = scopeString(url.searchParams.get("scope"));
+  const sessionId = randomToken();
+  const csrf = randomToken();
+  const expiresAt = Math.floor(Date.now() / 1000) + 600;
+  await env.OAUTH_DB.prepare(
+    "INSERT INTO oauth_login_sessions (id,client_id,redirect_uri,state,code_challenge,resource,scope,csrf,expires_at) VALUES (?,?,?,?,?,?,?,?,?)"
+  ).bind(sessionId, clientId, redirectUri, state, challenge, origin, scope, csrf, expiresAt).run();
+  return authPage(sessionId, csrf, scope);
+}
+
+async function authorizeConsent(request, env, origin) {
+  const form = await request.formData();
+  const sessionId = String(form.get("session") || "");
+  const csrf = String(form.get("csrf") || "");
+  const secret = String(form.get("secret") || "");
+  if (!sessionId || !csrf || !secret) return html("<p>Eksik doğrulama bilgisi. OAuth bağlantısını yeniden başlat.</p>", 400);
+  const session = await env.OAUTH_DB.prepare("SELECT * FROM oauth_login_sessions WHERE id=? AND expires_at>?")
+    .bind(sessionId, Math.floor(Date.now() / 1000)).first();
+  if (!session || !safeEqual(csrf, session.csrf)) return html("<p>Oturum süresi dolmuş veya geçersiz. ChatGPT bağlantısını yeniden başlat.</p>", 400);
+  if (!safeEqual(secret, env.MCP_SHARED_SECRET || "")) return authPage(sessionId, csrf, session.scope, "Gizli anahtar doğrulanamadı. Tekrar dene.");
+  const consumed = await env.OAUTH_DB.prepare("DELETE FROM oauth_login_sessions WHERE id=? RETURNING *").bind(sessionId).first();
+  if (!consumed) return html("<p>Bu oturum daha önce kullanılmış. ChatGPT bağlantısını yeniden başlat.</p>", 400);
+  const code = randomToken(32);
+  const expiresAt = Math.floor(Date.now() / 1000) + 120;
+  await env.OAUTH_DB.prepare(
+    "INSERT INTO oauth_authorization_codes (code_hash,client_id,redirect_uri,code_challenge,resource,scope,expires_at) VALUES (?,?,?,?,?,?,?)"
+  ).bind(await sha256(code), consumed.client_id, consumed.redirect_uri, consumed.code_challenge, consumed.resource, consumed.scope, expiresAt).run();
+  const redirect = new URL(consumed.redirect_uri);
+  redirect.searchParams.set("code", code);
+  redirect.searchParams.set("state", consumed.state);
+  redirect.searchParams.set("iss", origin);
+  return Response.redirect(redirect.toString(), 302);
+}
+
+async function verifyClientAssertion(form, clientId, metadata, origin, env) {
+  const assertionType = form.get("client_assertion_type");
+  const assertion = form.get("client_assertion");
+  if (!assertion) {
+    if (!metadata.token_endpoint_auth_methods_supported.includes("none")) throw new Error("Client authentication is required.");
+    return true;
+  }
+  if (assertionType !== "urn:ietf:params:oauth:client-assertion-type:jwt-bearer" ||
+      !metadata.token_endpoint_auth_methods_supported.includes("private_key_jwt")) {
+    throw new Error("Unsupported client authentication method.");
+  }
+  const parts = String(assertion).split(".");
+  if (parts.length !== 3) throw new Error("Invalid client assertion.");
+  let header, claims;
+  try {
+    header = JSON.parse(new TextDecoder().decode(fromB64url(parts[0])));
+    claims = JSON.parse(new TextDecoder().decode(fromB64url(parts[1])));
+  } catch { throw new Error("Invalid client assertion."); }
+  if (header.alg !== "RS256" || !header.kid || claims.iss !== clientId || claims.sub !== clientId ||
+      !(claims.aud === origin + "/token" || (Array.isArray(claims.aud) && claims.aud.includes(origin + "/token"))) ||
+      typeof claims.exp !== "number" || claims.exp <= Date.now() / 1000 ||
+      claims.exp > Date.now() / 1000 + 300 || typeof claims.iat !== "number" ||
+      Math.abs(Date.now() / 1000 - claims.iat) > 300 || typeof claims.jti !== "string" || claims.jti.length < 8) {
+    throw new Error("Client assertion claims are invalid.");
+  }
+  const jwksResponse = await fetch(metadata.jwks_uri, { headers: { accept: "application/json" }, redirect: "error" });
+  if (!jwksResponse.ok) throw new Error("Could not load ChatGPT signing keys.");
+  const jwks = await jwksResponse.json();
+  const jwk = (jwks.keys || []).find((key) => key.kid === header.kid && key.kty === "RSA" && (!key.alg || key.alg === "RS256"));
+  if (!jwk) throw new Error("Unknown ChatGPT signing key.");
+  const publicKey = await crypto.subtle.importKey("jwk", jwk, { name: "RSASSA-PKCS1-v1_5", hash: "SHA-256" }, false, ["verify"]);
+  const valid = await crypto.subtle.verify("RSASSA-PKCS1-v1_5", publicKey, fromB64url(parts[2]), new TextEncoder().encode(parts[0] + "." + parts[1]));
+  if (!valid) throw new Error("Client assertion signature is invalid.");
+  try {
+    await env.OAUTH_DB.prepare("INSERT INTO oauth_client_assertions (jti,client_id,expires_at) VALUES (?,?,?)")
+      .bind(claims.jti, clientId, claims.exp).run();
+  } catch { throw new Error("Client assertion has already been used."); }
+  return true;
+}
+
+async function issueTokens(env, clientId, subject, resource, scope) {
+  const accessToken = randomToken(32);
+  const refreshToken = randomToken(48);
+  const now = Math.floor(Date.now() / 1000);
+  const accessExpiry = now + 3600;
+  const refreshExpiry = now + 30 * 24 * 3600;
+  await env.OAUTH_DB.prepare(
+    "INSERT INTO oauth_access_tokens (token_hash,client_id,subject,resource,scope,expires_at) VALUES (?,?,?,?,?,?)"
+  ).bind(await sha256(accessToken), clientId, subject, resource, scope, accessExpiry).run();
+  if (scope.split(/\s+/).includes("offline_access")) {
+    await env.OAUTH_DB.prepare(
+      "INSERT INTO oauth_refresh_tokens (token_hash,client_id,subject,resource,scope,expires_at) VALUES (?,?,?,?,?,?)"
+    ).bind(await sha256(refreshToken), clientId, subject, resource, scope, refreshExpiry).run();
+  }
+  const response = { access_token: accessToken, token_type: "Bearer", expires_in: 3600, scope };
+  if (scope.split(/\s+/).includes("offline_access")) response.refresh_token = refreshToken;
+  return json(response, 200, { pragma: "no-cache" });
+}
+
+async function tokenEndpoint(request, env, origin) {
+  const form = await request.formData();
+  const grantType = String(form.get("grant_type") || "");
+  let clientId = String(form.get("client_id") || "");
+  const assertion = String(form.get("client_assertion") || "");
+  if (!clientId && assertion) {
+    try { clientId = JSON.parse(new TextDecoder().decode(fromB64url(assertion.split(".")[1]))).iss || ""; } catch {}
+  }
+  if (!clientId) return oauthError("invalid_client", "client_id gerekli.", 401);
+  let metadata;
+  try {
+    metadata = await loadChatGPTClient(clientId);
+    await verifyClientAssertion(form, clientId, metadata, origin, env);
+  } catch (error) { return oauthError("invalid_client", error.message, 401); }
+  const resource = String(form.get("resource") || "");
+  if (!allowedResource(resource, origin) || resource !== origin) return oauthError("invalid_target", "Resource eşleşmiyor.");
+  const now = Math.floor(Date.now() / 1000);
+
+  if (grantType === "authorization_code") {
+    const code = String(form.get("code") || "");
+    const redirectUri = String(form.get("redirect_uri") || "");
+    const verifier = String(form.get("code_verifier") || "");
+    if (!code || !redirectUri || !/^[A-Za-z0-9._~-]{43,128}$/.test(verifier)) return oauthError("invalid_request", "Authorization code veya PKCE verifier eksik.");
+    const row = await env.OAUTH_DB.prepare("DELETE FROM oauth_authorization_codes WHERE code_hash=? RETURNING *")
+      .bind(await sha256(code)).first();
+    if (!row || row.expires_at <= now || row.client_id !== clientId || row.redirect_uri !== redirectUri || row.resource !== resource) {
+      return oauthError("invalid_grant", "Authorization code geçersiz veya süresi dolmuş.");
+    }
+    const expected = await sha256(verifier);
+    if (!safeEqual(expected, row.code_challenge)) return oauthError("invalid_grant", "PKCE doğrulaması başarısız.");
+    return issueTokens(env, clientId, "battlegrounds-owner", resource, row.scope);
+  }
+
+  if (grantType === "refresh_token") {
+    const refreshToken = String(form.get("refresh_token") || "");
+    if (!refreshToken) return oauthError("invalid_request", "Refresh token gerekli.");
+    const row = await env.OAUTH_DB.prepare("DELETE FROM oauth_refresh_tokens WHERE token_hash=? RETURNING *")
+      .bind(await sha256(refreshToken)).first();
+    if (!row || row.expires_at <= now || row.client_id !== clientId || row.resource !== resource) {
+      return oauthError("invalid_grant", "Refresh token geçersiz veya süresi dolmuş.");
+    }
+    return issueTokens(env, clientId, row.subject, row.resource, row.scope);
+  }
+  return oauthError("unsupported_grant_type", "Grant type desteklenmiyor.");
+}
+
+async function authenticateBearer(token, env, origin) {
+  if (safeEqual(token, env.MCP_SHARED_SECRET || "")) return { subject: "legacy-owner", scope: DEFAULT_SCOPE, legacy: true };
+  const tokenHash = await sha256(token);
+  const row = await env.OAUTH_DB.prepare(
+    "SELECT subject,resource,scope,expires_at FROM oauth_access_tokens WHERE token_hash=? AND expires_at>?"
+  ).bind(tokenHash, Math.floor(Date.now() / 1000)).first();
+  if (!row || row.resource !== origin) return null;
+  return row;
+}
+
+const TEST_PAGE = "<!doctype html><html lang=\"tr\"><head><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width,initial-scale=1\"><title>Battlegrounds MCP Test</title><style>:root{color-scheme:dark}*{box-sizing:border-box}body{margin:0;background:#0b1020;color:#e8edff;font:16px system-ui,sans-serif;min-height:100vh;display:grid;place-items:center;padding:20px}main{width:min(100%,560px);background:#151d32;border:1px solid #33415f;border-radius:18px;padding:22px;box-shadow:0 18px 60px #0006}h1{font-size:22px;margin:0 0 8px}p{color:#aab7d3;line-height:1.5}label{display:block;margin:18px 0 8px;font-weight:600}input{width:100%;padding:13px;border-radius:10px;border:1px solid #465777;background:#0b1326;color:white;font:inherit}.actions{display:flex;gap:9px;flex-wrap:wrap;margin-top:14px}button{border:0;border-radius:10px;padding:12px 15px;background:#6d8cff;color:#081127;font-weight:700;font-size:14px}button:disabled{opacity:.5}pre{white-space:pre-wrap;overflow-wrap:anywhere;background:#080e1d;padding:14px;border-radius:10px;min-height:90px;color:#c9d7ff}small{color:#91a0bf}</style></head><body><main><h1>Battlegrounds Chess · MCP Test</h1><p>Bu sayfa yalnızca initialize, ping ve araç listesini test eder. Blender işi başlatmaz. Secret tarayıcıda geçici kullanılır; kaydedilmez.</p><label for=\"secret\">MCP_SHARED_SECRET</label><input id=\"secret\" type=\"password\" autocomplete=\"off\" placeholder=\"Secret değerini buraya gir\"><div class=\"actions\"><button data-method=\"initialize\">Initialize</button><button data-method=\"ping\">Ping</button><button data-method=\"tools/list\">Araçları listele</button></div><h3 id=\"status\">Hazır</h3><pre id=\"output\">Henüz test yapılmadı.</pre><small>İşlem bitince secret alanını temizleyebilirsin. Bu sayfayı yalnızca kendi Worker adresinde kullan.</small></main><script>const secret=document.getElementById('secret'),out=document.getElementById('output'),status=document.getElementById('status');let id=0;document.querySelectorAll('button[data-method]').forEach(btn=>btn.addEventListener('click',async()=>{const key=secret.value;if(!key){status.textContent='Secret gerekli';return}const method=btn.dataset.method;const body={jsonrpc:'2.0',id:++id,method};if(method==='initialize')body.params={protocolVersion:'2025-03-26',capabilities:{},clientInfo:{name:'battlegrounds-mcp-test',version:'1.0.0'}};document.querySelectorAll('button').forEach(b=>b.disabled=true);status.textContent='İstek gönderiliyor…';out.textContent='';try{const res=await fetch('/mcp',{method:'POST',headers:{'Content-Type':'application/json','Authorization':'Bearer '+key},body:JSON.stringify(body)});const text=await res.text();let data;try{data=JSON.parse(text)}catch{data=text}status.textContent='HTTP '+res.status+(res.ok?' · Başarılı':' · Hata');out.textContent=typeof data==='string'?data:JSON.stringify(data,null,2)}catch(e){status.textContent='Bağlantı hatası';out.textContent=String(e)}finally{document.querySelectorAll('button').forEach(b=>b.disabled=false)}}));</script></body></html>";
 
 export default {
   async fetch(request, env) {
     const url = new URL(request.url);
-    if (url.pathname === "/" && request.method === "GET") return new Response(TEST_PAGE, { headers: { "content-type": "text/html; charset=utf-8", "cache-control": "no-store", "content-security-policy": "default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; connect-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'" } });
-    if (url.pathname === "/health") return json({ ok: true, service: "battlegrounds-blender-mcp" });
+    const origin = url.origin;
+
+    if (url.pathname === "/" && request.method === "GET") return html(TEST_PAGE);
+    if (url.pathname === "/health" && request.method === "GET") {
+      return json({ ok: true, service: "battlegrounds-blender-mcp", oauth: true });
+    }
+    if (url.pathname === "/.well-known/oauth-protected-resource" && request.method === "GET") {
+      return json({
+        resource: origin,
+        authorization_servers: [origin],
+        scopes_supported: ["blender:read", "blender:run", "offline_access"],
+      });
+    }
+    if (url.pathname === "/.well-known/oauth-authorization-server" && request.method === "GET") {
+      return json({
+        issuer: origin,
+        authorization_response_iss_parameter_supported: true,
+        authorization_endpoint: origin + "/authorize",
+        token_endpoint: origin + "/token",
+        response_types_supported: ["code"],
+        grant_types_supported: ["authorization_code", "refresh_token"],
+        token_endpoint_auth_methods_supported: ["none", "private_key_jwt"],
+        client_id_metadata_document_supported: true,
+        code_challenge_methods_supported: ["S256"],
+        scopes_supported: ["blender:read", "blender:run", "offline_access"],
+      });
+    }
+    if (url.pathname === "/authorize" && request.method === "GET") {
+      if (!env.OAUTH_DB || !env.MCP_SHARED_SECRET) return oauthError("server_error", "OAuth storage or login secret is not configured.", 503);
+      try { return await authorizeStart(request, env, origin); }
+      catch { return oauthError("server_error", "OAuth authorization could not be started.", 500); }
+    }
+    if (url.pathname === "/authorize/consent" && request.method === "POST") {
+      if (!env.OAUTH_DB || !env.MCP_SHARED_SECRET) return html("<p>OAuth yapılandırması eksik.</p>", 503);
+      try { return await authorizeConsent(request, env, origin); }
+      catch { return html("<p>Yetkilendirme tamamlanamadı. ChatGPT bağlantısını yeniden başlat.</p>", 500); }
+    }
+    if (url.pathname === "/token" && request.method === "POST") {
+      if (!env.OAUTH_DB) return oauthError("server_error", "OAuth storage is not configured.", 503);
+      try { return await tokenEndpoint(request, env, origin); }
+      catch { return oauthError("server_error", "Token exchange failed.", 500); }
+    }
+
     if (url.pathname !== "/mcp") return json({ error: "Not found" }, 404);
     if (request.method !== "POST") return new Response("Method not allowed", { status: 405 });
-
-    if (!env.MCP_SHARED_SECRET || !env.GITHUB_TOKEN) {
-      return json({ error: "Server secrets are not configured." }, 503);
+    if (!env.MCP_SHARED_SECRET || !env.GITHUB_TOKEN || !env.OAUTH_DB) {
+      return json({ error: "Server configuration is incomplete." }, 503);
     }
+
     const auth = request.headers.get("authorization") || "";
     const supplied = auth.startsWith("Bearer ") ? auth.slice(7) : "";
-    if (!safeEqual(supplied, env.MCP_SHARED_SECRET)) {
-      return json({ error: "Unauthorized" }, 401);
+    let identity = null;
+    try { if (supplied) identity = await authenticateBearer(supplied, env, origin); }
+    catch { return json({ error: "Authentication service unavailable." }, 503); }
+    if (!identity) {
+      return json({ error: "Unauthorized" }, 401, {
+        "www-authenticate": 'Bearer resource_metadata="' + origin + '/.well-known/oauth-protected-resource"',
+      });
     }
 
     let message;
@@ -178,47 +421,38 @@ export default {
       const length = Number(request.headers.get("content-length") || 0);
       if (length > 65536) return json({ error: "Request too large" }, 413);
       message = await request.json();
-    } catch {
-      return json({ error: "Invalid JSON body" }, 400);
-    }
+    } catch { return json({ error: "Invalid JSON body" }, 400); }
 
     if (!message || message.jsonrpc !== "2.0" || typeof message.method !== "string") {
       return rpcError(message?.id ?? null, -32600, "Invalid JSON-RPC request");
     }
-
     if (message.method === "notifications/initialized" || message.method === "notifications/cancelled") {
       return new Response(null, { status: 202 });
     }
-
     if (message.method === "initialize") {
       return rpc(message.id, {
         protocolVersion: message.params?.protocolVersion || "2025-03-26",
         capabilities: { tools: { listChanged: false } },
-        serverInfo: { name: "battlegrounds-blender-mcp", version: "0.1.0" },
+        serverInfo: { name: "battlegrounds-blender-mcp", version: "0.2.0" },
         instructions: "This server queues a fixed Blender task on GitHub Actions. It never executes arbitrary user-supplied code.",
       });
     }
-
     if (message.method === "ping") return rpc(message.id, {});
-
-    if (message.method === "tools/list") {
-      return rpc(message.id, { tools: TOOLS });
-    }
-
+    if (message.method === "tools/list") return rpc(message.id, { tools: TOOLS });
     if (message.method === "tools/call") {
       const name = message.params?.name;
+      const requiredScope = name === "blender_start_job" ? "blender:run" : "blender:read";
+      if (!hasScope(identity.scope, requiredScope)) {
+        return rpc(message.id, { content: [{ type: "text", text: "Bu işlem için gerekli OAuth izni verilmemiş." }], isError: true });
+      }
       const args = message.params?.arguments || {};
       try {
         const result = await callTool(name, args, env);
         return rpc(message.id, result);
       } catch (error) {
-        return rpc(message.id, {
-          content: [{ type: "text", text: error.message || "Tool failed." }],
-          isError: true,
-        });
+        return rpc(message.id, { content: [{ type: "text", text: error.message || "Tool failed." }], isError: true });
       }
     }
-
     if (message.id === undefined) return new Response(null, { status: 202 });
     return rpcError(message.id, -32601, "Method not found");
   },
