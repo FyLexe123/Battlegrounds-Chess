@@ -1,33 +1,69 @@
-name: Blender headless asset pipeline
+name: Blender persistent asset pipeline
 
 on:
   workflow_dispatch:
   push:
+    branches: [main]
     paths:
       - "blender/**"
       - ".github/workflows/blender-assets.yml"
 
 permissions:
-  contents: read
+  contents: write
+
+concurrency:
+  group: blender-assets-main
+  cancel-in-progress: false
 
 jobs:
-  build-starter-board:
+  build-and-save:
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 25
     steps:
-      - uses: actions/checkout@v4
+      - name: Checkout latest project
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: true
+
       - name: Install Blender
         run: |
           sudo apt-get update
           sudo apt-get install -y blender
-      - name: Generate starter chessboard
+
+      - name: Generate Blender project and GLB
         run: |
           mkdir -p blender-output
-          blender --background --python blender/generate_starter_board.py -- --output blender-output/starter-board.glb
-      - name: Upload GLB asset
+          blender --background --python blender/generate_starter_board.py -- \
+            --output blender-output/starter-board.glb \
+            --blend-output blender-output/starter-board.blend
+
+      - name: Write run metadata
+        run: |
+          cat > blender-output/last-run.txt <<EOF
+          Generated at (UTC): $(date -u +'%Y-%m-%dT%H:%M:%SZ')
+          Source commit: $GITHUB_SHA
+          Workflow run: $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID
+          EOF
+
+      - name: Persist successful outputs in Git
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add blender-output/starter-board.glb blender-output/starter-board.blend blender-output/last-run.txt
+          if git diff --cached --quiet; then
+            echo "No generated changes to save."
+          else
+            git commit -m "chore(blender): save generated project snapshot"
+            git push
+          fi
+
+      - name: Upload downloadable backup artifact
         uses: actions/upload-artifact@v4
         with:
-          name: battlegrounds-chess-starter-board
-          path: blender-output/starter-board.glb
+          name: battlegrounds-chess-blender-backup
+          path: |
+            blender-output/starter-board.glb
+            blender-output/starter-board.blend
+            blender-output/last-run.txt
           if-no-files-found: error
-          retention-days: 14
+          retention-days: 30
