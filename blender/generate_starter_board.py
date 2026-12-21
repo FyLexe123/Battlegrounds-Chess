@@ -1,7 +1,9 @@
-"""Generate a clean 8x8 chessboard GLB using Blender in background mode.
+"""Generate a clean 8x8 chessboard project and GLB using Blender background mode.
 
 Run:
-  blender --background --python blender/generate_starter_board.py -- --output blender-output/starter-board.glb
+  blender --background --python blender/generate_starter_board.py -- \
+    --output blender-output/starter-board.glb \
+    --blend-output blender-output/starter-board.blend
 """
 import argparse
 import os
@@ -14,6 +16,7 @@ def arguments():
     argv = argv[argv.index("--") + 1:] if "--" in argv else []
     parser = argparse.ArgumentParser()
     parser.add_argument("--output", default="blender-output/starter-board.glb")
+    parser.add_argument("--blend-output", default="blender-output/starter-board.blend")
     return parser.parse_args(argv)
 
 
@@ -60,9 +63,21 @@ def main():
 
     bpy.ops.object.select_all(action="SELECT")
     bpy.context.view_layer.objects.active = bpy.context.selected_objects[0]
-    os.makedirs(os.path.dirname(os.path.abspath(args.output)), exist_ok=True)
-    bpy.ops.export_scene.gltf(filepath=os.path.abspath(args.output), export_format="GLB", use_selection=True)
-    print(f"Exported starter board: {args.output}")
+
+    blend_path = os.path.abspath(args.blend_output)
+    glb_path = os.path.abspath(args.output)
+    os.makedirs(os.path.dirname(blend_path), exist_ok=True)
+    os.makedirs(os.path.dirname(glb_path), exist_ok=True)
+
+    # Save the editable native Blender project before exporting the web asset.
+    bpy.ops.wm.save_as_mainfile(filepath=blend_path)
+    bpy.ops.export_scene.gltf(
+        filepath=glb_path,
+        export_format="GLB",
+        use_selection=True,
+    )
+    print(f"Saved Blender project: {blend_path}")
+    print(f"Exported starter board: {glb_path}")
 
 
 if __name__ == "__main__":
