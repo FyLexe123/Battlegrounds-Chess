@@ -1,0 +1,132 @@
+import { useMemo, useState } from 'react'
+import { Chess, type Square } from 'chess.js'
+
+const glyphs: Record<string, string> = {
+  wk: '♔', wq: '♕', wr: '♖', wb: '♗', wn: '♘', wp: '♙',
+  bk: '♚', bq: '♛', br: '♜', bb: '♝', bn: '♞', bp: '♟',
+}
+
+export default function App() {
+  const [game, setGame] = useState(() => new Chess())
+  const [selected, setSelected] = useState<Square | null>(null)
+  const [legalTargets, setLegalTargets] = useState<Square[]>([])
+  const [notice, setNotice] = useState('Beyazın sırası')
+  const [orientation, setOrientation] = useState<'white' | 'black'>('white')
+
+  const files = useMemo(() => orientation === 'white'
+    ? ['a', 'b', 'c', 'd', 'e', 'f', 'g', 'h']
+    : ['h', 'g', 'f', 'e', 'd', 'c', 'b', 'a'], [orientation])
+  const ranks = orientation === 'white'
+    ? [8, 7, 6, 5, 4, 3, 2, 1]
+    : [1, 2, 3, 4, 5, 6, 7, 8]
+
+  function chooseSquare(square: Square) {
+    if (game.isGameOver()) return
+    const piece = game.get(square)
+
+    if (selected && legalTargets.includes(square)) {
+      try {
+        game.move({ from: selected, to: square, promotion: 'q' })
+        setGame(new Chess(game.fen()))
+        setSelected(null)
+        setLegalTargets([])
+        setNotice(game.isCheckmate() ? 'Şah mat!' : game.isDraw() ? 'Berabere!' : game.isCheck() ? 'Şah!' : game.turn() === 'w' ? 'Beyazın sırası' : 'Siyahın sırası')
+        return
+      } catch {
+        setNotice('Bu hamle gerçekleştirilemiyor.')
+      }
+    }
+
+    if (piece && piece.color === game.turn()) {
+      setSelected(square)
+      setLegalTargets(game.moves({ square, verbose: true }).map(move => move.to))
+      setNotice(`${square.toUpperCase()} karesi seçildi · Hedef kareyi seç`)
+    } else {
+      setSelected(null)
+      setLegalTargets([])
+    }
+  }
+
+  function resetGame() {
+    setGame(new Chess())
+    setSelected(null)
+    setLegalTargets([])
+    setNotice('Yeni maç · Beyazın sırası')
+    setOrientation('white')
+  }
+
+  const turnLabel = game.turn() === 'w' ? 'BEYAZ' : 'SİYAH'
+  const status = game.isCheckmate() ? 'ŞAH MAT' : game.isDraw() ? 'BERABERE' : game.isCheck() ? 'ŞAH' : 'OYUN DEVAM EDİYOR'
+
+  return (
+    <main className="app-shell">
+      <header className="topbar">
+        <a className="brand" href="#" aria-label="Battlegrounds Chess ana sayfa">
+          <span className="brand-mark">♜</span>
+          <span><strong>BATTLEGROUNDS</strong><small>CHESS</small></span>
+        </a>
+        <div className="top-actions"><span className="online-dot" /> <span>PROTOTİP 0.1</span></div>
+      </header>
+
+      <section className="intro">
+        <div className="eyebrow">STRATEJİ · TAKTİK · HÂKİMİYET</div>
+        <h1>Tahtaya <em>hükmet.</em></h1>
+        <p>Klasik satrancın temeli. Yepyeni bir savaş alanı.</p>
+      </section>
+
+      <section className="game-layout">
+        <aside className="side-panel">
+          <div className="panel-label">MAÇ DURUMU</div>
+          <div className="turn-card">
+            <span className={game.turn() === 'w' ? 'turn-piece white-piece' : 'turn-piece black-piece'}>{game.turn() === 'w' ? '♔' : '♚'}</span>
+            <div><small>HAMLE SIRASI</small><strong>{turnLabel}</strong></div>
+            <span className="turn-pulse" />
+          </div>
+          <div className="status-row"><span>Durum</span><strong>{status}</strong></div>
+          <div className="status-row"><span>Hamle</span><strong>{game.moveNumber()}</strong></div>
+          <div className="status-row"><span>Kontrol</span><strong>Dokunmatik + Fare</strong></div>
+          <div className="divider" />
+          <div className="panel-label">KONTROLLER</div>
+          <p className="hint">Bir taş seç, ardından gitmesini istediğin kareye dokun veya tıkla.</p>
+          <p className="hint">Mavi noktalar geçerli hamleleri gösterir.</p>
+          <button className="secondary-button" onClick={() => setOrientation(value => value === 'white' ? 'black' : 'white')}>⇄ Tahtayı çevir</button>
+          <button className="primary-button" onClick={resetGame}>＋ Yeni maç</button>
+        </aside>
+
+        <div className="board-column">
+          <div className="board-heading"><span>ARENA 01</span><span>KLASİK SATRANÇ</span></div>
+          <div className="board-frame">
+            <div className="board" role="grid" aria-label="Satranç tahtası">
+              {ranks.map((rank, rowIndex) => files.map((file, colIndex) => {
+                const square = `${file}${rank}` as Square
+                const piece = game.get(square)
+                const isLight = (rowIndex + colIndex) % 2 === 0
+                const isSelected = selected === square
+                const isTarget = legalTargets.includes(square)
+                const isLastMove = game.history({ verbose: true }).slice(-1).some(move => move.from === square || move.to === square)
+                return (
+                  <button
+                    key={square}
+                    role="gridcell"
+                    aria-label={`${square}, ${piece ? (piece.color === 'w' ? 'beyaz' : 'siyah') + ' ' + piece.type : 'boş'}`}
+                    className={`square ${isLight ? 'light' : 'dark'} ${isSelected ? 'selected' : ''} ${isTarget ? 'target' : ''} ${isLastMove ? 'last-move' : ''}`}
+                    onPointerDown={(event) => { event.preventDefault(); chooseSquare(square) }}
+                  >
+                    {colIndex === 0 && <span className="rank-label">{rank}</span>}
+                    {rowIndex === 7 && <span className="file-label">{file}</span>}
+                    {piece && <span className={`piece ${piece.color === 'w' ? 'piece-white' : 'piece-black'}`}>{glyphs[piece.color + piece.type]}</span>}
+                    {isTarget && !piece && <span className="move-dot" />}
+                    {isTarget && piece && <span className="capture-ring" />}
+                  </button>
+                )
+              }))}
+            </div>
+          </div>
+          <div className="board-footer"><span className="live-indicator" /> {notice}</div>
+        </div>
+      </section>
+
+      <footer className="footer"><span> BATTLEGROUNDS CHESS</span><span>KLASİK SATRANÇ KURALLARI · HER TUR TEK TAŞ</span></footer>
+    </main>
+  )
+}
