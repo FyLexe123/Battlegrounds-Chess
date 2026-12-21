@@ -46,3 +46,9 @@ To run it manually:
 3. Expand the persistent Blender asset pipeline.
 4. Add mode architecture, profiles and online services.
 5. Add audio, effects, accessibility and performance settings.
+
+## Blender MCP gateway
+
+A remote, stateless MCP gateway source is available in `mcp/blender-gateway/`. It exposes a deliberately limited set of tools to queue the approved Blender starter-board job, inspect recent Actions runs, and list saved outputs. The gateway does not execute arbitrary scripts.
+
+Deployment and secret configuration instructions are in [mcp/blender-gateway/README.md](mcp/blender-gateway/README.md). A public HTTPS Worker endpoint and runtime secrets must be configured before an MCP client can connect. ChatGPT custom MCP availability depends on the account plan and supported client surface.
