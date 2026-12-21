@@ -35,6 +35,8 @@ jobs:
       - name: Checkout latest project
         uses: actions/checkout@v4
         with:
+          ref: main
+          fetch-depth: 1
           persist-credentials: true
 
       - name: Install Blender
