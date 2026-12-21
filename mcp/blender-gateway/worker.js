@@ -151,7 +151,7 @@ async function loadChatGPTClient(clientId) {
       clientUrl.search || clientUrl.hash) {
     throw new Error("Only the official ChatGPT OAuth client is allowed.");
   }
-  const response = await fetch(clientId, { headers: { accept: "application/json" }, redirect: "error" });
+  const response = await fetch(clientId, { headers: { accept: "application/json" } });
   if (!response.ok) throw new Error("Could not load ChatGPT client metadata.");
   const metadata = await response.json();
   if (metadata.client_id !== clientId || !Array.isArray(metadata.redirect_uris) ||
