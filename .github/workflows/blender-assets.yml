@@ -2,6 +2,18 @@ name: Blender persistent asset pipeline
 
 on:
   workflow_dispatch:
+    inputs:
+      task:
+        description: Approved Blender task
+        required: true
+        type: choice
+        options:
+          - generate_starter_board
+      request_id:
+        description: Optional request label from the MCP gateway
+        required: false
+        type: string
+        default: manual
   push:
     branches: [main]
     paths:
@@ -38,9 +50,14 @@ jobs:
             --blend-output blender-output/starter-board.blend
 
       - name: Write run metadata
+        env:
+          BLENDER_TASK: ${{ github.event.inputs.task || 'generate_starter_board' }}
+          REQUEST_ID: ${{ github.event.inputs.request_id || 'push-trigger' }}
         run: |
           cat > blender-output/last-run.txt <<EOF
           Generated at (UTC): $(date -u +'%Y-%m-%dT%H:%M:%SZ')
+          Task: $BLENDER_TASK
+          Request ID: $REQUEST_ID
           Source commit: $GITHUB_SHA
           Workflow run: $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID
           EOF
