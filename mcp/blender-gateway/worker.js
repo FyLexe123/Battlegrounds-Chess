@@ -125,6 +125,7 @@ async function github(env, path, options = {}) {
     ...options,
     headers: {
       accept: "application/vnd.github+json",
+      "user-agent": "Battlegrounds-Chess-Blender-Gateway/1.0",
       authorization: "Bearer " + env.GITHUB_TOKEN,
       "x-github-api-version": "2022-11-28",
       "content-type": "application/json",
