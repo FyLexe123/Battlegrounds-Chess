@@ -60,6 +60,33 @@ async function findConsentReplay(env, sessionId, csrfValues, secret) {
   if(!csrfMatches.some(Boolean))return {unavailable:true};
   try{const url=new URL(await openConsentRedirect(row.redirect_ciphertext,sessionId,secret));if(url.protocol!=="https:"||!url.searchParams.has("code")||!url.searchParams.has("state"))throw new Error("Invalid redirect");return {redirectUrl:url.toString()};}catch{return {unavailable:true};}
 }
+async function consentContinue(request, env) {
+  const ticket = new URL(request.url).searchParams.get("ticket") || "";
+  if (!/^[A-Za-z0-9_-]{32,128}$/.test(ticket)) {
+    return html("<!doctype html><html lang=\"tr\"><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width,initial-scale=1\"><title>Bağlantı doğrulanamadı</title><body style=\"font:16px system-ui;background:#0b1020;color:#edf2ff;padding:32px\"><h1>Bağlantı doğrulanamadı</h1><p>ChatGPT üzerinden yeniden bağlanmayı başlat.</p></body></html>", 400);
+  }
+  const row = await env.OAUTH_DB.prepare("SELECT redirect_ciphertext,expires_at FROM oauth_consent_results WHERE session_id=?").bind(ticket).first();
+  if (!row || row.expires_at <= Math.floor(Date.now() / 1000)) {
+    oauthDiagnostic("consent_continue_unavailable", { reason: row ? "expired" : "not_found" });
+    return html("<!doctype html><html lang=\"tr\"><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width,initial-scale=1\"><title>Bağlantı süresi doldu</title><body style=\"font:16px system-ui;background:#0b1020;color:#edf2ff;padding:32px\"><h1>Bağlantı süresi doldu</h1><p>ChatGPT üzerinden yeniden bağlanmayı başlat.</p></body></html>", 410);
+  }
+  let target;
+  try {
+    const url = new URL(await openConsentRedirect(row.redirect_ciphertext, ticket, env.MCP_SHARED_SECRET || ""));
+    if (url.protocol !== "https:" || url.hostname !== "chatgpt.com" ||
+        url.pathname !== "/connector_platform_oauth_redirect" ||
+        !url.searchParams.has("code") || !url.searchParams.has("state")) throw new Error("Invalid callback");
+    target = url.toString();
+  } catch {
+    oauthDiagnostic("consent_continue_unavailable", { reason: "invalid_redirect" });
+    return html("<!doctype html><html lang=\"tr\"><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width,initial-scale=1\"><title>Yönlendirme doğrulanamadı</title><body style=\"font:16px system-ui;background:#0b1020;color:#edf2ff;padding:32px\"><h1>Yönlendirme doğrulanamadı</h1><p>Güvenlik kontrolü nedeniyle geçiş durduruldu. ChatGPT üzerinden yeniden bağlanmayı başlat.</p></body></html>", 500);
+  }
+  const safeTarget = escapeHtml(target);
+  const scriptTarget = JSON.stringify(target).replace(/</g, "\\u003c");
+  oauthDiagnostic("consent_continue_ready", { result: "callback_validated" });
+  return html("<!doctype html><html lang=\"tr\"><head><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width,initial-scale=1\"><meta name=\"referrer\" content=\"no-referrer\"><meta http-equiv=\"refresh\" content=\"0;url=" + safeTarget + "\"><title>ChatGPT'ye dönülüyor</title><style>:root{color-scheme:dark}body{margin:0;min-height:100vh;display:grid;place-items:center;padding:24px;background:#0b1020;color:#edf2ff;font:16px system-ui,sans-serif}.panel{width:min(100%,440px);padding:28px;border:1px solid #34415f;border-radius:20px;background:#151d32;text-align:center}p{color:#b8c4dc;line-height:1.55}a{display:inline-block;margin-top:14px;padding:13px 20px;border-radius:11px;background:#8da6ff;color:#081127;text-decoration:none;font-weight:750}</style></head><body><main class=\"panel\"><h1>ChatGPT'ye dönülüyor…</h1><p>Bağlantı onaylandı. Otomatik geçiş başlamazsa aşağıdaki bağlantıya dokun.</p><a href=\"" + safeTarget + "\">ChatGPT'ye dön</a></main><script>window.setTimeout(()=>window.location.replace(" + scriptTarget + "),80);</script></body></html>");
+}
+
 function escapeHtml(value) {
   return String(value).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;").replace(/'/g, "&#39;");
 }
@@ -303,7 +330,7 @@ async function authorizeConsent(request, env, origin) {
 
   if (!foundSessions.length) {
     const replay=sessionCandidates.length===1?await findConsentReplay(env,sessionCandidates[0].id,csrfValues,env.MCP_SHARED_SECRET||""):null;
-    if(replay?.redirectUrl){oauthDiagnostic("consent_replayed",{result:"existing_redirect_reused"});return Response.redirect(replay.redirectUrl,302);}
+    if(replay?.redirectUrl){oauthDiagnostic("consent_replayed",{result:"existing_redirect_reused",redirect_status:303});return Response.redirect(new URL("/authorize/continue?ticket="+encodeURIComponent(sessionCandidates[0].id),origin).toString(),303);}
     if(replay?.expired)return consentJsonError("invalid_request","OAUTH_CONSENT_RESULT_EXPIRED","Önceki onay sonucu zaman aşımına uğramış. Bağlantıyı yeniden başlat.",410,{replay_available:false});
     if(replay?.unavailable)return consentJsonError("server_error","OAUTH_CONSENT_REPLAY_UNAVAILABLE","Önceki onay sonucu güvenli biçimde doğrulanamadı. Bağlantıyı yeniden başlat.",503,{replay_available:false});
     const details = {session_found:false,session_expired:null,csrf_match:null,candidate_source:candidateSource,db_lookup_count:sessionCandidates.length,candidate_id_count:sessionCandidates.length};
@@ -362,8 +389,8 @@ async function authorizeConsent(request, env, origin) {
   const replay=await findConsentReplay(env,sessionId,[session.csrf],env.MCP_SHARED_SECRET);
   if(!replay?.redirectUrl){oauthDiagnostic("consent_result_unavailable",{result:"safe_replay_failed"});return consentJsonError("server_error","OAUTH_CONSENT_RESULT_UNAVAILABLE","Onay sonucu güvenli biçimde kaydedilemedi. Bağlantıyı yeniden başlat.",503,{replay_available:false});}
   await env.OAUTH_DB.prepare("DELETE FROM oauth_login_sessions WHERE id=?").bind(sessionId).run();
-  oauthDiagnostic("consent_approved",{result:"authorization_code_created",redirect_status:302,scope_count:session.scope.split(/\s+/).filter(Boolean).length});
-  return Response.redirect(replay.redirectUrl,302);
+  oauthDiagnostic("consent_approved",{result:"authorization_code_created",redirect_status:303,scope_count:session.scope.split(/\s+/).filter(Boolean).length});
+  return Response.redirect(new URL("/authorize/continue?ticket="+encodeURIComponent(sessionId),origin).toString(),303);
 }
 
 async function verifyClientAssertion(form, clientId, metadata, origin, env) {
@@ -517,6 +544,14 @@ export default {
       if (!env.OAUTH_DB || !env.MCP_SHARED_SECRET) return oauthError("server_error", "OAuth storage or login secret is not configured.", 503);
       try { return await authorizeStart(request, env, origin); }
       catch { return oauthError("server_error", "OAuth authorization could not be started.", 500); }
+    }
+    if (url.pathname === "/authorize/continue" && request.method === "GET") {
+      if (!env.OAUTH_DB || !env.MCP_SHARED_SECRET) return oauthError("server_error", "OAuth storage or login secret is not configured.", 503);
+      try { return await consentContinue(request, env); }
+      catch (error) {
+        oauthDiagnostic("consent_continue_failed", { error_type: error?.name || "unknown" });
+        return html("<!doctype html><html lang=\"tr\"><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width,initial-scale=1\"><title>Bağlantı hatası</title><body style=\"font:16px system-ui;background:#0b1020;color:#edf2ff;padding:32px\"><h1>Yönlendirme tamamlanamadı</h1><p>ChatGPT üzerinden yeniden bağlanmayı başlat.</p></body></html>", 500);
+      }
     }
     if (url.pathname === "/authorize/consent" && request.method === "POST") {
       if (!env.OAUTH_DB || !env.MCP_SHARED_SECRET) return consentJsonError("server_error", "OAUTH_CONFIGURATION_MISSING", "OAuth depolama veya sunucu yapılandırması eksik.", 503);
