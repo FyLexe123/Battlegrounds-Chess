@@ -64,14 +64,16 @@ function escapeHtml(value) {
   return String(value).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;").replace(/'/g, "&#39;");
 }
 function html(body, status = 200) {
-  return new Response(body, {
+  const nonce = randomToken(16);
+  const securedBody = body.replace(/<script>/g, '<script nonce="' + nonce + '">');
+  return new Response(securedBody, {
     status,
     headers: {
       "content-type": "text/html; charset=utf-8",
       "cache-control": "no-store",
       "x-content-type-options": "nosniff",
       "referrer-policy": "no-referrer",
-      "content-security-policy": "default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'",
+      "content-security-policy": "default-src 'none'; style-src 'unsafe-inline'; script-src 'nonce-${nonce}'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'",
     },
   });
 }
@@ -246,6 +248,9 @@ async function authorizeStart(request, env, origin) {
   const sessionId = randomToken();
   const csrf = randomToken();
   const expiresAt = Math.floor(Date.now() / 1000) + 600;
+  // Opportunistically remove short-lived replay records and abandoned login sessions.
+  await env.OAUTH_DB.prepare("DELETE FROM oauth_consent_results WHERE expires_at<=?").bind(Math.floor(Date.now() / 1000)).run();
+  await env.OAUTH_DB.prepare("DELETE FROM oauth_login_sessions WHERE expires_at<=?").bind(Math.floor(Date.now() / 1000)).run();
   await env.OAUTH_DB.prepare(
     "INSERT INTO oauth_login_sessions (id,client_id,redirect_uri,state,code_challenge,resource,scope,csrf,expires_at) VALUES (?,?,?,?,?,?,?,?,?)"
   ).bind(sessionId, clientId, redirectUri, state, challenge, origin, scope, csrf, expiresAt).run();
