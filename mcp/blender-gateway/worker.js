@@ -176,6 +176,11 @@ function scopeString(value) {
 function hasScope(scope, required) {
   return new Set((scope || "").split(/\s+/)).has(required);
 }
+function oauthDiagnostic(event, details = {}) {
+  // Never include session IDs, CSRF values, secrets, OAuth codes, tokens, or raw URLs.
+  console.log(JSON.stringify({ component: "oauth", event, ...details }));
+}
+
 function authPage(sessionId, csrf, scope, errorText = "") {
   const scopeLabels = scope.split(/\s+/).map((s) => ({
     "blender:read": "Blender işlerinin durumunu ve üretilen dosyaları görüntüleme",
@@ -222,6 +227,14 @@ async function authorizeConsent(request, env, origin) {
   const secret = String(form.get("secret") || "");
 
   if ((!formSessionId && !querySessionId) || (!formCsrf && !queryCsrf) || !secret) {
+    oauthDiagnostic("consent_rejected", {
+      reason: "missing_required_fields",
+      form_session_present: Boolean(formSessionId),
+      query_session_present: Boolean(querySessionId),
+      form_csrf_present: Boolean(formCsrf),
+      query_csrf_present: Boolean(queryCsrf),
+      secret_present: Boolean(secret),
+    });
     return html("<p>Eksik doğrulama bilgisi. OAuth bağlantısını yeniden başlat.</p>", 400);
   }
 
@@ -240,11 +253,19 @@ async function authorizeConsent(request, env, origin) {
   }
 
   if (!foundSessions.length) {
+    oauthDiagnostic("consent_rejected", {
+      reason: "session_not_found",
+      candidate_count: sessionIds.length,
+    });
     return html("<h2>OAuth oturumu bulunamadı</h2><p>Tanı kodu: <strong>OAUTH_SESSION_NOT_FOUND</strong></p><p>ChatGPT bağlantısını yeniden başlat.</p>", 400);
   }
 
   const unexpiredSessions = foundSessions.filter((candidate) => candidate.expires_at > now);
   if (!unexpiredSessions.length) {
+    oauthDiagnostic("consent_rejected", {
+      reason: "session_expired",
+      found_count: foundSessions.length,
+    });
     return html("<h2>OAuth oturumunun süresi doldu</h2><p>Tanı kodu: <strong>OAUTH_SESSION_EXPIRED</strong></p><p>Yetkilendirmeyi yeniden başlat ve izin ekranını bekletmeden tamamla.</p>", 400);
   }
 
@@ -252,14 +273,26 @@ async function authorizeConsent(request, env, origin) {
     csrfValues.some((value) => safeEqual(value, candidate.csrf))
   );
   if (!session) {
+    oauthDiagnostic("consent_rejected", {
+      reason: "csrf_mismatch",
+      found_count: foundSessions.length,
+      unexpired_count: unexpiredSessions.length,
+      csrf_candidate_count: csrfValues.length,
+    });
     return html("<h2>CSRF doğrulaması eşleşmedi</h2><p>Tanı kodu: <strong>OAUTH_CSRF_MISMATCH</strong></p><p>ChatGPT bağlantısını yeniden başlat.</p>", 400);
   }
 
   const sessionId = session.id;
   const csrf = session.csrf;
-  if (!safeEqual(secret, env.MCP_SHARED_SECRET || "")) return authPage(sessionId, csrf, session.scope, "Gizli anahtar doğrulanamadı. Tekrar dene.");
+  if (!safeEqual(secret, env.MCP_SHARED_SECRET || "")) {
+    oauthDiagnostic("consent_rejected", { reason: "shared_secret_mismatch" });
+    return authPage(sessionId, csrf, session.scope, "Gizli anahtar doğrulanamadı. Tekrar dene.");
+  }
   const consumed = await env.OAUTH_DB.prepare("DELETE FROM oauth_login_sessions WHERE id=? RETURNING *").bind(sessionId).first();
-  if (!consumed) return html("<p>Bu oturum daha önce kullanılmış. ChatGPT bağlantısını yeniden başlat.</p>", 400);
+  if (!consumed) {
+    oauthDiagnostic("consent_rejected", { reason: "session_already_consumed" });
+    return html("<p>Bu oturum daha önce kullanılmış. ChatGPT bağlantısını yeniden başlat.</p>", 400);
+  }
   const code = randomToken(32);
   const expiresAt = Math.floor(Date.now() / 1000) + 120;
   await env.OAUTH_DB.prepare(
@@ -269,6 +302,11 @@ async function authorizeConsent(request, env, origin) {
   redirect.searchParams.set("code", code);
   redirect.searchParams.set("state", consumed.state);
   redirect.searchParams.set("iss", origin);
+  oauthDiagnostic("consent_approved", {
+    result: "authorization_code_created",
+    redirect_status: 302,
+    scope_count: consumed.scope.split(/\s+/).filter(Boolean).length,
+  });
   return Response.redirect(redirect.toString(), 302);
 }
 
@@ -427,7 +465,13 @@ export default {
     if (url.pathname === "/authorize/consent" && request.method === "POST") {
       if (!env.OAUTH_DB || !env.MCP_SHARED_SECRET) return html("<p>OAuth yapılandırması eksik.</p>", 503);
       try { return await authorizeConsent(request, env, origin); }
-      catch { return html("<p>Yetkilendirme tamamlanamadı. ChatGPT bağlantısını yeniden başlat.</p>", 500); }
+      catch (error) {
+        oauthDiagnostic("consent_failed", {
+          reason: "unhandled_error",
+          error_type: error?.name || "unknown",
+        });
+        return html("<p>Yetkilendirme tamamlanamadı. ChatGPT bağlantısını yeniden başlat.</p>", 500);
+      }
     }
     if (url.pathname === "/token" && request.method === "POST") {
       if (!env.OAUTH_DB) return oauthError("server_error", "OAuth storage is not configured.", 503);
