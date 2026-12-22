@@ -43,10 +43,11 @@ jobs:
           git fetch --no-tags --depth=1 origin refs/heads/main
           git checkout -B main FETCH_HEAD
 
-      - name: Install Blender
+      - name: Install Blender and GLB exporter dependency
         run: |
           sudo apt-get update
-          sudo apt-get install -y blender
+          sudo apt-get install -y blender python3-numpy
+          blender --background --python-expr "import numpy; print('Blender NumPy:', numpy.__version__)"
 
       - name: Generate Blender project and GLB
         run: |
@@ -54,6 +55,8 @@ jobs:
           blender --background --python blender/generate_starter_board.py -- \
             --output blender-output/starter-board.glb \
             --blend-output blender-output/starter-board.blend
+          test -s blender-output/starter-board.glb
+          test -s blender-output/starter-board.blend
 
       - name: Write run metadata
         env:
