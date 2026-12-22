@@ -215,21 +215,48 @@ async function authorizeStart(request, env, origin) {
 async function authorizeConsent(request, env, origin) {
   const form = await request.formData();
   const consentUrl = new URL(request.url);
-  const sessionId = String(form.get("session") || consentUrl.searchParams.get("session") || "");
-  const csrf = String(form.get("csrf") || consentUrl.searchParams.get("csrf") || "");
+  const formSessionId = String(form.get("session") || "");
+  const querySessionId = String(consentUrl.searchParams.get("session") || "");
+  const formCsrf = String(form.get("csrf") || "");
+  const queryCsrf = String(consentUrl.searchParams.get("csrf") || "");
   const secret = String(form.get("secret") || "");
-  if (!sessionId || !csrf || !secret) return html("<p>Eksik doğrulama bilgisi. OAuth bağlantısını yeniden başlat.</p>", 400);
-  const session = await env.OAUTH_DB.prepare("SELECT * FROM oauth_login_sessions WHERE id=?")
-    .bind(sessionId).first();
+
+  if ((!formSessionId && !querySessionId) || (!formCsrf && !queryCsrf) || !secret) {
+    return html("<p>Eksik doğrulama bilgisi. OAuth bağlantısını yeniden başlat.</p>", 400);
+  }
+
+  // Form alanları ve action URL'si bazı istemcilerde farklı taşınabilir.
+  // Yalnızca aynı oturuma ait, veritabanındaki CSRF değeriyle eşleşen çifti kabul et.
+  const sessionIds = [...new Set([formSessionId, querySessionId].filter(Boolean))];
+  const csrfValues = [...new Set([formCsrf, queryCsrf].filter(Boolean))];
+  const now = Math.floor(Date.now() / 1000);
+  const foundSessions = [];
+
+  for (const candidateId of sessionIds) {
+    const candidate = await env.OAUTH_DB.prepare(
+      "SELECT * FROM oauth_login_sessions WHERE id=?"
+    ).bind(candidateId).first();
+    if (candidate) foundSessions.push(candidate);
+  }
+
+  if (!foundSessions.length) {
+    return html("<!doctype html><html lang=\\"tr\\"><meta charset=\\"utf-8\\"><meta name=\\"viewport\\" content=\\"width=device-width,initial-scale=1\\"><title>Bağlantı tanısı</title><body style=\\"font:16px system-ui;background:#0b1020;color:#edf2ff;padding:24px\\"><h2>OAuth oturumu bulunamadı</h2><p>Tanı kodu: <strong>OAUTH_SESSION_NOT_FOUND</strong></p><p>Yetkilendirme oturumu veritabanında bulunamadı. ChatGPT bağlantısını yeniden başlat.</p></body></html>", 400);
+  }
+
+  const unexpiredSessions = foundSessions.filter((candidate) => candidate.expires_at > now);
+  if (!unexpiredSessions.length) {
+    return html("<!doctype html><html lang=\\"tr\\"><meta charset=\\"utf-8\\"><meta name=\\"viewport\\" content=\\"width=device-width,initial-scale=1\\"><title>Bağlantı tanısı</title><body style=\\"font:16px system-ui;background:#0b1020;color:#edf2ff;padding:24px\\"><h2>OAuth oturumunun süresi doldu</h2><p>Tanı kodu: <strong>OAUTH_SESSION_EXPIRED</strong></p><p>Yetkilendirmeyi yeniden başlat ve izin ekranını bekletmeden tamamla.</p></body></html>", 400);
+  }
+
+  const session = unexpiredSessions.find((candidate) =>
+    csrfValues.some((value) => safeEqual(value, candidate.csrf))
+  );
   if (!session) {
-    return html("<!doctype html><html lang=\"tr\"><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width,initial-scale=1\"><title>Bağlantı tanısı</title><body style=\"font:16px system-ui;background:#0b1020;color:#edf2ff;padding:24px\"><h2>OAuth oturumu bulunamadı</h2><p>Tanı kodu: <strong>OAUTH_SESSION_NOT_FOUND</strong></p><p>Yetkilendirme oturumu veritabanında bulunamadı. ChatGPT bağlantısını yeniden başlat.</p></body></html>", 400);
+    return html("<!doctype html><html lang=\\"tr\\"><meta charset=\\"utf-8\\"><meta name=\\"viewport\\" content=\\"width=device-width,initial-scale=1\\"><title>Bağlantı tanısı</title><body style=\\"font:16px system-ui;background:#0b1020;color:#edf2ff;padding:24px\\"><h2>CSRF doğrulaması eşleşmedi</h2><p>Tanı kodu: <strong>OAUTH_CSRF_MISMATCH</strong></p><p>İzin formundaki doğrulama bilgisi oturumla eşleşmiyor. ChatGPT bağlantısını yeniden başlat.</p></body></html>", 400);
   }
-  if (session.expires_at <= Math.floor(Date.now() / 1000)) {
-    return html("<!doctype html><html lang=\"tr\"><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width,initial-scale=1\"><title>Bağlantı tanısı</title><body style=\"font:16px system-ui;background:#0b1020;color:#edf2ff;padding:24px\"><h2>OAuth oturumunun süresi doldu</h2><p>Tanı kodu: <strong>OAUTH_SESSION_EXPIRED</strong></p><p>Yetkilendirmeyi yeniden başlat ve izin ekranını bekletmeden tamamla.</p></body></html>", 400);
-  }
-  if (!safeEqual(csrf, session.csrf)) {
-    return html("<!doctype html><html lang=\"tr\"><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width,initial-scale=1\"><title>Bağlantı tanısı</title><body style=\"font:16px system-ui;background:#0b1020;color:#edf2ff;padding:24px\"><h2>CSRF doğrulaması eşleşmedi</h2><p>Tanı kodu: <strong>OAUTH_CSRF_MISMATCH</strong></p><p>İzin formundaki doğrulama bilgisi oturumla eşleşmiyor. ChatGPT bağlantısını yeniden başlat.</p></body></html>", 400);
-  }
+
+  const sessionId = session.id;
+  const csrf = session.csrf;
   if (!safeEqual(secret, env.MCP_SHARED_SECRET || "")) return authPage(sessionId, csrf, session.scope, "Gizli anahtar doğrulanamadı. Tekrar dene.");
   const consumed = await env.OAUTH_DB.prepare("DELETE FROM oauth_login_sessions WHERE id=? RETURNING *").bind(sessionId).first();
   if (!consumed) return html("<p>Bu oturum daha önce kullanılmış. ChatGPT bağlantısını yeniden başlat.</p>", 400);
