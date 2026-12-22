@@ -53,9 +53,11 @@ async function openConsentRedirect(value, sessionId, secret) {
   const plain=await crypto.subtle.decrypt({name:"AES-GCM",iv:data.slice(0,12),additionalData:new TextEncoder().encode(sessionId)},key,data.slice(12));
   return new TextDecoder().decode(plain);
 }
-async function findConsentReplay(env, sessionId, secret) {
-  const row=await env.OAUTH_DB.prepare("SELECT redirect_ciphertext,expires_at FROM oauth_consent_results WHERE session_id=?").bind(sessionId).first();
+async function findConsentReplay(env, sessionId, csrfValues, secret) {
+  const row=await env.OAUTH_DB.prepare("SELECT redirect_ciphertext,csrf_hash,expires_at FROM oauth_consent_results WHERE session_id=?").bind(sessionId).first();
   if(!row)return null;if(row.expires_at<=Math.floor(Date.now()/1000))return {expired:true};
+  const csrfMatches=await Promise.all(csrfValues.map(async value=>safeEqual(await sha256(value),row.csrf_hash)));
+  if(!csrfMatches.some(Boolean))return {unavailable:true};
   try{const url=new URL(await openConsentRedirect(row.redirect_ciphertext,sessionId,secret));if(url.protocol!=="https:"||!url.searchParams.has("code")||!url.searchParams.has("state"))throw new Error("Invalid redirect");return {redirectUrl:url.toString()};}catch{return {unavailable:true};}
 }
 function escapeHtml(value) {
@@ -295,7 +297,7 @@ async function authorizeConsent(request, env, origin) {
       : sessionCandidates[0].source;
 
   if (!foundSessions.length) {
-    const replay=sessionCandidates.length===1?await findConsentReplay(env,sessionCandidates[0].id,env.MCP_SHARED_SECRET||""):null;
+    const replay=sessionCandidates.length===1?await findConsentReplay(env,sessionCandidates[0].id,csrfValues,env.MCP_SHARED_SECRET||""):null;
     if(replay?.redirectUrl){oauthDiagnostic("consent_replayed",{result:"existing_redirect_reused"});return Response.redirect(replay.redirectUrl,302);}
     if(replay?.expired)return consentJsonError("invalid_request","OAUTH_CONSENT_RESULT_EXPIRED","Önceki onay sonucu zaman aşımına uğramış. Bağlantıyı yeniden başlat.",410,{replay_available:false});
     if(replay?.unavailable)return consentJsonError("server_error","OAUTH_CONSENT_REPLAY_UNAVAILABLE","Önceki onay sonucu güvenli biçimde doğrulanamadı. Bağlantıyı yeniden başlat.",503,{replay_available:false});
@@ -350,9 +352,9 @@ async function authorizeConsent(request, env, origin) {
   const redirectCiphertext=await sealConsentRedirect(redirect.toString(),sessionId,env.MCP_SHARED_SECRET);
   await env.OAUTH_DB.prepare("INSERT INTO oauth_authorization_codes (code_hash,client_id,redirect_uri,code_challenge,resource,scope,expires_at) VALUES (?,?,?,?,?,?,?)")
     .bind(await sha256(code),session.client_id,session.redirect_uri,session.code_challenge,session.resource,session.scope,expiresAt).run();
-  await env.OAUTH_DB.prepare("INSERT INTO oauth_consent_results (session_id,redirect_ciphertext,expires_at) VALUES (?,?,?) ON CONFLICT(session_id) DO NOTHING")
-    .bind(sessionId,redirectCiphertext,expiresAt).run();
-  const replay=await findConsentReplay(env,sessionId,env.MCP_SHARED_SECRET);
+  await env.OAUTH_DB.prepare("INSERT INTO oauth_consent_results (session_id,redirect_ciphertext,csrf_hash,expires_at) VALUES (?,?,?,?) ON CONFLICT(session_id) DO NOTHING")
+    .bind(sessionId,redirectCiphertext,await sha256(session.csrf),expiresAt).run();
+  const replay=await findConsentReplay(env,sessionId,[session.csrf],env.MCP_SHARED_SECRET);
   if(!replay?.redirectUrl){oauthDiagnostic("consent_result_unavailable",{result:"safe_replay_failed"});return consentJsonError("server_error","OAUTH_CONSENT_RESULT_UNAVAILABLE","Onay sonucu güvenli biçimde kaydedilemedi. Bağlantıyı yeniden başlat.",503,{replay_available:false});}
   await env.OAUTH_DB.prepare("DELETE FROM oauth_login_sessions WHERE id=?").bind(sessionId).run();
   oauthDiagnostic("consent_approved",{result:"authorization_code_created",redirect_status:302,scope_count:session.scope.split(/\s+/).filter(Boolean).length});
