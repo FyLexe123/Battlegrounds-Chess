@@ -53,6 +53,19 @@ function html(body, status = 200) {
     },
   });
 }
+
+function consentJsonError(error, errorCode, description, status = 400, details = {}) {
+  return json({
+    error,
+    error_code: errorCode,
+    error_description: description,
+    http_status: status,
+    stage: "authorize_consent",
+    timestamp: new Date().toISOString(),
+    details,
+  }, status, { pragma: "no-cache" });
+}
+
 function oauthError(error, description, status = 400) {
   return json({ error, error_description: description }, status, { "cache-control": "no-store", pragma: "no-cache" });
 }
@@ -235,7 +248,7 @@ async function authorizeConsent(request, env, origin) {
       query_csrf_present: Boolean(queryCsrf),
       secret_present: Boolean(secret),
     });
-    return html("<p>Eksik doğrulama bilgisi. OAuth bağlantısını yeniden başlat.</p>", 400);
+    return consentJsonError("invalid_request", "OAUTH_REQUIRED_FIELDS_MISSING", "Consent formunda gerekli doğrulama alanları eksik.", 400, { form_session_present: Boolean(formSessionId), query_session_present: Boolean(querySessionId), form_csrf_present: Boolean(formCsrf), query_csrf_present: Boolean(queryCsrf), secret_present: Boolean(secret) });
   }
 
   // Form alanları ve action URL'si farklı taşınırsa iki kaynağı da kontrol et.
@@ -257,7 +270,7 @@ async function authorizeConsent(request, env, origin) {
       reason: "session_not_found",
       candidate_count: sessionIds.length,
     });
-    return html("<h2>OAuth oturumu bulunamadı</h2><p>Tanı kodu: <strong>OAUTH_SESSION_NOT_FOUND</strong></p><p>ChatGPT bağlantısını yeniden başlat.</p>", 400);
+    return consentJsonError("invalid_request", "OAUTH_SESSION_NOT_FOUND", "Bu istek için geçerli bir OAuth oturumu bulunamadı.", 404, { candidate_count: sessionIds.length });
   }
 
   const unexpiredSessions = foundSessions.filter((candidate) => candidate.expires_at > now);
@@ -266,7 +279,7 @@ async function authorizeConsent(request, env, origin) {
       reason: "session_expired",
       found_count: foundSessions.length,
     });
-    return html("<h2>OAuth oturumunun süresi doldu</h2><p>Tanı kodu: <strong>OAUTH_SESSION_EXPIRED</strong></p><p>Yetkilendirmeyi yeniden başlat ve izin ekranını bekletmeden tamamla.</p>", 400);
+    return consentJsonError("invalid_request", "OAUTH_SESSION_EXPIRED", "OAuth oturumunun süresi dolmuş.", 410, { found_count: foundSessions.length });
   }
 
   const session = unexpiredSessions.find((candidate) =>
@@ -279,7 +292,7 @@ async function authorizeConsent(request, env, origin) {
       unexpired_count: unexpiredSessions.length,
       csrf_candidate_count: csrfValues.length,
     });
-    return html("<h2>CSRF doğrulaması eşleşmedi</h2><p>Tanı kodu: <strong>OAUTH_CSRF_MISMATCH</strong></p><p>ChatGPT bağlantısını yeniden başlat.</p>", 400);
+    return consentJsonError("invalid_request", "OAUTH_CSRF_MISMATCH", "CSRF doğrulaması eşleşmedi.", 403, { found_count: foundSessions.length, unexpired_count: unexpiredSessions.length, csrf_candidate_count: csrfValues.length });
   }
 
   const sessionId = session.id;
@@ -291,7 +304,7 @@ async function authorizeConsent(request, env, origin) {
   const consumed = await env.OAUTH_DB.prepare("DELETE FROM oauth_login_sessions WHERE id=? RETURNING *").bind(sessionId).first();
   if (!consumed) {
     oauthDiagnostic("consent_rejected", { reason: "session_already_consumed" });
-    return html("<p>Bu oturum daha önce kullanılmış. ChatGPT bağlantısını yeniden başlat.</p>", 400);
+    return consentJsonError("invalid_request", "OAUTH_SESSION_ALREADY_CONSUMED", "Bu OAuth oturumu daha önce tamamlanmış veya tüketilmiş. İkinci istek yinelenmiş olabilir.", 409);
   }
   const code = randomToken(32);
   const expiresAt = Math.floor(Date.now() / 1000) + 120;
@@ -463,14 +476,14 @@ export default {
       catch { return oauthError("server_error", "OAuth authorization could not be started.", 500); }
     }
     if (url.pathname === "/authorize/consent" && request.method === "POST") {
-      if (!env.OAUTH_DB || !env.MCP_SHARED_SECRET) return html("<p>OAuth yapılandırması eksik.</p>", 503);
+      if (!env.OAUTH_DB || !env.MCP_SHARED_SECRET) return consentJsonError("server_error", "OAUTH_CONFIGURATION_MISSING", "OAuth depolama veya sunucu yapılandırması eksik.", 503);
       try { return await authorizeConsent(request, env, origin); }
       catch (error) {
         oauthDiagnostic("consent_failed", {
           reason: "unhandled_error",
           error_type: error?.name || "unknown",
         });
-        return html("<p>Yetkilendirme tamamlanamadı. ChatGPT bağlantısını yeniden başlat.</p>", 500);
+        return consentJsonError("server_error", "OAUTH_CONSENT_INTERNAL_ERROR", "Yetkilendirme sırasında beklenmeyen bir sunucu hatası oluştu.", 500, { error_type: error?.name || "unknown" });
       }
     }
     if (url.pathname === "/token" && request.method === "POST") {
