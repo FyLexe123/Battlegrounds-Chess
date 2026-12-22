@@ -460,12 +460,39 @@ async function tokenEndpoint(request, env, origin) {
   if (!clientId && assertion) {
     try { clientId = JSON.parse(new TextDecoder().decode(fromB64url(assertion.split(".")[1]))).iss || ""; } catch {}
   }
-  if (!clientId) return oauthError("invalid_client", "client_id gerekli.", 401);
+  if (!clientId) {
+    oauthDiagnostic("token_rejected", { stage: "client_identification", reason: "client_id_missing", grant_type: grantType || "missing", assertion_present: Boolean(assertion) });
+    return oauthError("invalid_client", "client_id gerekli.", 401);
+  }
   let metadata;
   try {
     metadata = await loadChatGPTClient(clientId);
+  } catch (error) {
+    const message = String(error?.message || "");
+    const reason = message.includes("Unsupported OAuth client") ? "unsupported_client"
+      : message.includes("Could not load ChatGPT client metadata") ? "metadata_fetch_failed"
+      : message.includes("Invalid ChatGPT client metadata") ? "metadata_invalid"
+      : message.includes("Unexpected ChatGPT signing-key location") ? "unexpected_jwks_location"
+      : "metadata_validation_failed";
+    oauthDiagnostic("token_rejected", { stage: "client_metadata", reason, grant_type: grantType || "missing", assertion_present: Boolean(assertion) });
+    return oauthError("invalid_client", "ChatGPT client metadata doğrulanamadı.", 401);
+  }
+  try {
     await verifyClientAssertion(form, clientId, metadata, origin, env);
-  } catch (error) { return oauthError("invalid_client", error.message, 401); }
+  } catch (error) {
+    const message = String(error?.message || "");
+    const reason = message.includes("Client authentication is required") ? "assertion_required"
+      : message.includes("Unsupported client authentication method") ? "assertion_method_unsupported"
+      : message.includes("Invalid client assertion") ? "assertion_malformed"
+      : message.includes("Client assertion claims are invalid") ? "assertion_claims_invalid"
+      : message.includes("Could not load ChatGPT signing keys") ? "jwks_fetch_failed"
+      : message.includes("Unknown ChatGPT signing key") ? "signing_key_unknown"
+      : message.includes("Client assertion signature is invalid") ? "signature_invalid"
+      : message.includes("already been used") ? "assertion_replayed"
+      : "assertion_validation_failed";
+    oauthDiagnostic("token_rejected", { stage: "client_assertion", reason, grant_type: grantType || "missing", assertion_present: Boolean(assertion), assertion_type_present: Boolean(form.get("client_assertion_type")) });
+    return oauthError("invalid_client", "ChatGPT istemci doğrulaması başarısız.", 401);
+  }
   const resource = String(form.get("resource") || "");
   if (!allowedResource(resource, origin) || resource !== origin) return oauthError("invalid_target", "Resource eşleşmiyor.");
   const now = Math.floor(Date.now() / 1000);
