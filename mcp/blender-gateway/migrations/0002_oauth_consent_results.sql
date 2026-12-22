@@ -3,6 +3,7 @@
 CREATE TABLE IF NOT EXISTS oauth_consent_results (
   session_id TEXT PRIMARY KEY,
   redirect_ciphertext TEXT NOT NULL,
+  csrf_hash TEXT NOT NULL,
   expires_at INTEGER NOT NULL
 );
 
