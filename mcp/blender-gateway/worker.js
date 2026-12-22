@@ -418,18 +418,25 @@ async function verifyClientAssertion(form, clientId, metadata, origin, env) {
       Math.abs(Date.now() / 1000 - claims.iat) > 300 || typeof claims.jti !== "string" || claims.jti.length < 8) {
     throw new Error("Client assertion claims are invalid.");
   }
-  const jwksResponse = await fetch(metadata.jwks_uri, { headers: { accept: "application/json" }, redirect: "error" });
+  let jwksResponse;
+  try { jwksResponse = await fetch(metadata.jwks_uri, { headers: { accept: "application/json" }, redirect: "error" }); }
+  catch { throw new Error("JWKS_FETCH_EXCEPTION"); }
   if (!jwksResponse.ok) throw new Error("Could not load ChatGPT signing keys.");
-  const jwks = await jwksResponse.json();
+  let jwks;
+  try { jwks = await jwksResponse.json(); } catch { throw new Error("JWKS_INVALID_JSON"); }
   const jwk = (jwks.keys || []).find((key) => key.kid === header.kid && key.kty === "RSA" && (!key.alg || key.alg === "RS256"));
   if (!jwk) throw new Error("Unknown ChatGPT signing key.");
-  const publicKey = await crypto.subtle.importKey("jwk", jwk, { name: "RSASSA-PKCS1-v1_5", hash: "SHA-256" }, false, ["verify"]);
-  const valid = await crypto.subtle.verify("RSASSA-PKCS1-v1_5", publicKey, fromB64url(parts[2]), new TextEncoder().encode(parts[0] + "." + parts[1]));
+  let publicKey;
+  try { publicKey = await crypto.subtle.importKey("jwk", jwk, { name: "RSASSA-PKCS1-v1_5", hash: "SHA-256" }, false, ["verify"]); }
+  catch { throw new Error("JWKS_KEY_IMPORT_FAILED"); }
+  let valid;
+  try { valid = await crypto.subtle.verify("RSASSA-PKCS1-v1_5", publicKey, fromB64url(parts[2]), new TextEncoder().encode(parts[0] + "." + parts[1])); }
+  catch { throw new Error("ASSERTION_SIGNATURE_VERIFY_EXCEPTION"); }
   if (!valid) throw new Error("Client assertion signature is invalid.");
   try {
     await env.OAUTH_DB.prepare("INSERT INTO oauth_client_assertions (jti,client_id,expires_at) VALUES (?,?,?)")
       .bind(claims.jti, clientId, claims.exp).run();
-  } catch { throw new Error("Client assertion has already been used."); }
+  } catch { throw new Error("ASSERTION_REPLAY_STORE_FAILED"); }
   return true;
 }
 
@@ -489,6 +496,11 @@ async function tokenEndpoint(request, env, origin) {
       : message.includes("Unknown ChatGPT signing key") ? "signing_key_unknown"
       : message.includes("Client assertion signature is invalid") ? "signature_invalid"
       : message.includes("already been used") ? "assertion_replayed"
+      : message === "JWKS_FETCH_EXCEPTION" ? "jwks_fetch_exception"
+      : message === "JWKS_INVALID_JSON" ? "jwks_invalid_json"
+      : message === "JWKS_KEY_IMPORT_FAILED" ? "jwks_key_import_failed"
+      : message === "ASSERTION_SIGNATURE_VERIFY_EXCEPTION" ? "signature_verify_exception"
+      : message === "ASSERTION_REPLAY_STORE_FAILED" ? "assertion_replay_store_failed"
       : "assertion_validation_failed";
     oauthDiagnostic("token_rejected", { stage: "client_assertion", reason, grant_type: grantType || "missing", assertion_present: Boolean(assertion), assertion_type_present: Boolean(form.get("client_assertion_type")) });
     return oauthError("invalid_client", "ChatGPT istemci doğrulaması başarısız.", 401);
