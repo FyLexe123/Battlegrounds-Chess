@@ -1,4 +1,4 @@
-name: Blender persistent asset pipeline
+name: Blender cloud render pipeline
 
 on:
   workflow_dispatch:
@@ -10,7 +10,7 @@ on:
         options:
           - generate_starter_board
       request_id:
-        description: Optional request label from the MCP gateway
+        description: Optional request label
         required: false
         type: string
         default: manual
@@ -24,15 +24,17 @@ permissions:
   contents: write
 
 concurrency:
-  group: blender-assets-main
+  group: blender-assets-${{ github.ref }}
   cancel-in-progress: false
 
 jobs:
-  build-and-save:
+  build-and-render:
     runs-on: ubuntu-latest
-    timeout-minutes: 25
+    timeout-minutes: 30
+    env:
+      TARGET_BRANCH: ${{ github.ref_name }}
     steps:
-      - name: Checkout latest project (SHA-256 repository)
+      - name: Checkout selected project branch
         env:
           GITHUB_TOKEN: ${{ github.token }}
         run: |
@@ -40,20 +42,22 @@ jobs:
           git remote add origin "https://github.com/${GITHUB_REPOSITORY}.git"
           AUTH_HEADER="$(printf 'x-access-token:%s' "$GITHUB_TOKEN" | base64 -w0)"
           git config http.https://github.com/.extraheader "AUTHORIZATION: basic $AUTH_HEADER"
-          git fetch --no-tags --depth=1 origin refs/heads/main
-          git checkout -B main FETCH_HEAD
+          git fetch --no-tags --depth=1 origin "refs/heads/${TARGET_BRANCH}"
+          git checkout -B "${TARGET_BRANCH}" FETCH_HEAD
 
       - name: Install Blender
         run: |
           sudo apt-get update
           sudo apt-get install -y blender
+          blender --version
 
-      - name: Generate Blender project and GLB
+      - name: Generate editable Blender project, web asset and preview
         run: |
           mkdir -p blender-output
           blender --background --python blender/generate_starter_board.py -- \
             --output blender-output/starter-board.glb \
-            --blend-output blender-output/starter-board.blend
+            --blend-output blender-output/starter-board.blend \
+            --render-output blender-output/starter-board-preview.png
 
       - name: Write run metadata
         env:
@@ -65,28 +69,31 @@ jobs:
           Task: $BLENDER_TASK
           Request ID: $REQUEST_ID
           Source commit: $GITHUB_SHA
+          Branch: $TARGET_BRANCH
           Workflow run: $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID
+          Renderer: Cycles CPU, 32 samples, denoising enabled
           EOF
 
-      - name: Persist successful outputs in Git
+      - name: Persist outputs on the selected branch
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add blender-output/starter-board.glb blender-output/starter-board.blend blender-output/last-run.txt
+          git add blender-output/starter-board.glb blender-output/starter-board.blend blender-output/starter-board-preview.png blender-output/last-run.txt
           if git diff --cached --quiet; then
             echo "No generated changes to save."
           else
-            git commit -m "chore(blender): save generated project snapshot"
-            git push origin HEAD:main
+            git commit -m "chore(blender): save cloud-rendered starter board"
+            git push origin "HEAD:${TARGET_BRANCH}"
           fi
 
       - name: Upload downloadable backup artifact
         uses: actions/upload-artifact@v4
         with:
-          name: battlegrounds-chess-blender-backup
+          name: battlegrounds-chess-blender-cloud-output
           path: |
             blender-output/starter-board.glb
             blender-output/starter-board.blend
+            blender-output/starter-board-preview.png
             blender-output/last-run.txt
           if-no-files-found: error
           retention-days: 30
