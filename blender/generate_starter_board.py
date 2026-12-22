@@ -71,11 +71,16 @@ def main():
 
     # Save the editable native Blender project before exporting the web asset.
     bpy.ops.wm.save_as_mainfile(filepath=blend_path)
-    bpy.ops.export_scene.gltf(
+    export_result = bpy.ops.export_scene.gltf(
         filepath=glb_path,
         export_format="GLB",
         use_selection=True,
     )
+    if "FINISHED" not in export_result:
+        raise RuntimeError(f"GLB export did not finish: {export_result}")
+    if not os.path.isfile(glb_path) or os.path.getsize(glb_path) == 0:
+        raise RuntimeError(f"GLB export did not create a valid file: {glb_path}")
+
     print(f"Saved Blender project: {blend_path}")
     print(f"Exported starter board: {glb_path}")
 
