@@ -419,7 +419,7 @@ async function verifyClientAssertion(form, clientId, metadata, origin, env) {
     throw new Error("Client assertion claims are invalid.");
   }
   let jwksResponse;
-  try { jwksResponse = await fetch(metadata.jwks_uri, { headers: { accept: "application/json" }, redirect: "error" }); }
+  try { jwksResponse = await fetch(metadata.jwks_uri, { headers: { accept: "application/json" }, redirect: "manual" }); }
   catch (fetchError) {
     const safeName = (value) => typeof value === "string" && /^[A-Za-z][A-Za-z0-9]{0,39}$/.test(value) ? value : "Unknown";
     const wrapped = new Error("JWKS_FETCH_EXCEPTION");
@@ -427,7 +427,24 @@ async function verifyClientAssertion(form, clientId, metadata, origin, env) {
     wrapped.fetchCauseName = safeName(fetchError?.cause?.name);
     throw wrapped;
   }
-  if (!jwksResponse.ok) throw new Error("Could not load ChatGPT signing keys.");
+  if (jwksResponse.status >= 300 && jwksResponse.status < 400) {
+    let redirectHost = "Unknown", redirectPath = "Unknown";
+    try {
+      const location = new URL(jwksResponse.headers.get("location") || "", metadata.jwks_uri);
+      redirectHost = location.hostname;
+      redirectPath = location.pathname.slice(0, 120);
+    } catch {}
+    const error = new Error("JWKS_REDIRECT_BLOCKED");
+    error.jwksStatus = jwksResponse.status;
+    error.redirectHost = redirectHost;
+    error.redirectPath = redirectPath;
+    throw error;
+  }
+  if (!jwksResponse.ok) {
+    const error = new Error("Could not load ChatGPT signing keys.");
+    error.jwksStatus = jwksResponse.status;
+    throw error;
+  }
   let jwks;
   try { jwks = await jwksResponse.json(); } catch { throw new Error("JWKS_INVALID_JSON"); }
   const jwk = (jwks.keys || []).find((key) => key.kid === header.kid && key.kty === "RSA" && (!key.alg || key.alg === "RS256"));
@@ -503,12 +520,13 @@ async function tokenEndpoint(request, env, origin) {
       : message.includes("Client assertion signature is invalid") ? "signature_invalid"
       : message.includes("already been used") ? "assertion_replayed"
       : message === "JWKS_FETCH_EXCEPTION" ? "jwks_fetch_exception"
+      : message === "JWKS_REDIRECT_BLOCKED" ? "jwks_redirect_blocked"
       : message === "JWKS_INVALID_JSON" ? "jwks_invalid_json"
       : message === "JWKS_KEY_IMPORT_FAILED" ? "jwks_key_import_failed"
       : message === "ASSERTION_SIGNATURE_VERIFY_EXCEPTION" ? "signature_verify_exception"
       : message === "ASSERTION_REPLAY_STORE_FAILED" ? "assertion_replay_store_failed"
       : "assertion_validation_failed";
-    oauthDiagnostic("token_rejected", { stage: "client_assertion", reason, grant_type: grantType || "missing", assertion_present: Boolean(assertion), assertion_type_present: Boolean(form.get("client_assertion_type")), ...(reason === "jwks_fetch_exception" ? { fetch_error_name: error?.fetchErrorName || "Unknown", fetch_cause_name: error?.fetchCauseName || "Unknown", redirect_mode: "error" } : {}) });
+    oauthDiagnostic("token_rejected", { stage: "client_assertion", reason, grant_type: grantType || "missing", assertion_present: Boolean(assertion), assertion_type_present: Boolean(form.get("client_assertion_type")), ...(["jwks_fetch_exception","jwks_redirect_blocked","jwks_fetch_failed"].includes(reason) ? { fetch_error_name: error?.fetchErrorName || "Unknown", fetch_cause_name: error?.fetchCauseName || "Unknown", jwks_status: error?.jwksStatus || null, redirect_host: error?.redirectHost || null, redirect_path: error?.redirectPath || null, redirect_mode: "manual" } : {}) });
     return oauthError("invalid_client", "ChatGPT istemci doğrulaması başarısız.", 401);
   }
   const resource = String(form.get("resource") || "");
