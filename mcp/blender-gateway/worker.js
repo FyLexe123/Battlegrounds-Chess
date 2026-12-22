@@ -420,7 +420,13 @@ async function verifyClientAssertion(form, clientId, metadata, origin, env) {
   }
   let jwksResponse;
   try { jwksResponse = await fetch(metadata.jwks_uri, { headers: { accept: "application/json" }, redirect: "error" }); }
-  catch { throw new Error("JWKS_FETCH_EXCEPTION"); }
+  catch (fetchError) {
+    const safeName = (value) => typeof value === "string" && /^[A-Za-z][A-Za-z0-9]{0,39}$/.test(value) ? value : "Unknown";
+    const wrapped = new Error("JWKS_FETCH_EXCEPTION");
+    wrapped.fetchErrorName = safeName(fetchError?.name);
+    wrapped.fetchCauseName = safeName(fetchError?.cause?.name);
+    throw wrapped;
+  }
   if (!jwksResponse.ok) throw new Error("Could not load ChatGPT signing keys.");
   let jwks;
   try { jwks = await jwksResponse.json(); } catch { throw new Error("JWKS_INVALID_JSON"); }
@@ -502,7 +508,7 @@ async function tokenEndpoint(request, env, origin) {
       : message === "ASSERTION_SIGNATURE_VERIFY_EXCEPTION" ? "signature_verify_exception"
       : message === "ASSERTION_REPLAY_STORE_FAILED" ? "assertion_replay_store_failed"
       : "assertion_validation_failed";
-    oauthDiagnostic("token_rejected", { stage: "client_assertion", reason, grant_type: grantType || "missing", assertion_present: Boolean(assertion), assertion_type_present: Boolean(form.get("client_assertion_type")) });
+    oauthDiagnostic("token_rejected", { stage: "client_assertion", reason, grant_type: grantType || "missing", assertion_present: Boolean(assertion), assertion_type_present: Boolean(form.get("client_assertion_type")), ...(reason === "jwks_fetch_exception" ? { fetch_error_name: error?.fetchErrorName || "Unknown", fetch_cause_name: error?.fetchCauseName || "Unknown", redirect_mode: "error" } : {}) });
     return oauthError("invalid_client", "ChatGPT istemci doğrulaması başarısız.", 401);
   }
   const resource = String(form.get("resource") || "");
