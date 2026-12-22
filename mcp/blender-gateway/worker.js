@@ -253,47 +253,72 @@ async function authorizeConsent(request, env, origin) {
 
   // Form alanları ve action URL'si farklı taşınırsa iki kaynağı da kontrol et.
   // Yalnızca veritabanındaki CSRF değeriyle eşleşen oturum kabul edilir.
-  const sessionIds = [...new Set([formSessionId, querySessionId].filter(Boolean))];
+  const sessionCandidates = [];
+  if (formSessionId) sessionCandidates.push({ id: formSessionId, source: "form" });
+  if (querySessionId && querySessionId !== formSessionId) sessionCandidates.push({ id: querySessionId, source: "query" });
+  else if (querySessionId && formSessionId) sessionCandidates[0].source = "form_and_query";
   const csrfValues = [...new Set([formCsrf, queryCsrf].filter(Boolean))];
   const now = Math.floor(Date.now() / 1000);
   const foundSessions = [];
 
-  for (const candidateId of sessionIds) {
-    const candidate = await env.OAUTH_DB.prepare(
+  for (const candidate of sessionCandidates) {
+    const row = await env.OAUTH_DB.prepare(
       "SELECT * FROM oauth_login_sessions WHERE id=?"
-    ).bind(candidateId).first();
-    if (candidate) foundSessions.push(candidate);
+    ).bind(candidate.id).first();
+    if (row) foundSessions.push({ session: row, source: candidate.source });
   }
+
+  const candidateSource = sessionCandidates.length === 0
+    ? "none"
+    : sessionCandidates.length > 1
+      ? "form_and_query"
+      : sessionCandidates[0].source;
 
   if (!foundSessions.length) {
-    oauthDiagnostic("consent_rejected", {
-      reason: "session_not_found",
-      candidate_count: sessionIds.length,
-    });
-    return consentJsonError("invalid_request", "OAUTH_SESSION_NOT_FOUND", "Bu istek için geçerli bir OAuth oturumu bulunamadı.", 404, { candidate_count: sessionIds.length });
+    const details = {
+      session_found: false,
+      session_expired: null,
+      csrf_match: null,
+      candidate_source: candidateSource,
+      db_lookup_count: sessionCandidates.length,
+      candidate_id_count: sessionCandidates.length,
+    };
+    oauthDiagnostic("consent_rejected", { reason: "session_not_found", ...details });
+    return consentJsonError("invalid_request", "OAUTH_SESSION_NOT_FOUND", "Bu istek için geçerli bir OAuth oturumu bulunamadı.", 404, details);
   }
 
-  const unexpiredSessions = foundSessions.filter((candidate) => candidate.expires_at > now);
+  const unexpiredSessions = foundSessions.filter(({ session }) => session.expires_at > now);
   if (!unexpiredSessions.length) {
-    oauthDiagnostic("consent_rejected", {
-      reason: "session_expired",
+    const details = {
+      session_found: true,
+      session_expired: true,
+      csrf_match: null,
+      candidate_source: foundSessions.length > 1 ? "multiple" : foundSessions[0].source,
+      db_lookup_count: sessionCandidates.length,
       found_count: foundSessions.length,
-    });
-    return consentJsonError("invalid_request", "OAUTH_SESSION_EXPIRED", "OAuth oturumunun süresi dolmuş.", 410, { found_count: foundSessions.length });
+    };
+    oauthDiagnostic("consent_rejected", { reason: "session_expired", ...details });
+    return consentJsonError("invalid_request", "OAUTH_SESSION_EXPIRED", "OAuth oturumunun süresi dolmuş.", 410, details);
   }
 
-  const session = unexpiredSessions.find((candidate) =>
-    csrfValues.some((value) => safeEqual(value, candidate.csrf))
+  const matched = unexpiredSessions.find(({ session }) =>
+    csrfValues.some((value) => safeEqual(value, session.csrf))
   );
-  if (!session) {
-    oauthDiagnostic("consent_rejected", {
-      reason: "csrf_mismatch",
+  if (!matched) {
+    const details = {
+      session_found: true,
+      session_expired: false,
+      csrf_match: false,
+      candidate_source: unexpiredSessions.length > 1 ? "multiple" : unexpiredSessions[0].source,
+      db_lookup_count: sessionCandidates.length,
       found_count: foundSessions.length,
       unexpired_count: unexpiredSessions.length,
       csrf_candidate_count: csrfValues.length,
-    });
-    return consentJsonError("invalid_request", "OAUTH_CSRF_MISMATCH", "CSRF doğrulaması eşleşmedi.", 403, { found_count: foundSessions.length, unexpired_count: unexpiredSessions.length, csrf_candidate_count: csrfValues.length });
+    };
+    oauthDiagnostic("consent_rejected", { reason: "csrf_mismatch", ...details });
+    return consentJsonError("invalid_request", "OAUTH_CSRF_MISMATCH", "CSRF doğrulaması eşleşmedi.", 403, details);
   }
+  const session = matched.session;
 
   const sessionId = session.id;
   const csrf = session.csrf;
