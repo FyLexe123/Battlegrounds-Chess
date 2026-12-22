@@ -38,18 +38,42 @@ async function sha256(value) {
   const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(value));
   return b64url(new Uint8Array(digest));
 }
+async function consentReplayKey(secret) {
+  const material = await crypto.subtle.importKey("raw", new TextEncoder().encode(secret), "HKDF", false, ["deriveKey"]);
+  return crypto.subtle.deriveKey({name:"HKDF",hash:"SHA-256",salt:new TextEncoder().encode("battlegrounds-blender-mcp/oauth-consent-replay/v1"),info:new TextEncoder().encode("redirect-result-encryption")},material,{name:"AES-GCM",length:256},false,["encrypt","decrypt"]);
+}
+async function sealConsentRedirect(url, sessionId, secret) {
+  const iv=crypto.getRandomValues(new Uint8Array(12)), key=await consentReplayKey(secret);
+  const cipher=await crypto.subtle.encrypt({name:"AES-GCM",iv,additionalData:new TextEncoder().encode(sessionId)},key,new TextEncoder().encode(url));
+  const out=new Uint8Array(12+cipher.byteLength);out.set(iv);out.set(new Uint8Array(cipher),12);return b64url(out);
+}
+async function openConsentRedirect(value, sessionId, secret) {
+  const data=fromB64url(value);if(data.length<=28)throw new Error("Invalid replay record");
+  const key=await consentReplayKey(secret);
+  const plain=await crypto.subtle.decrypt({name:"AES-GCM",iv:data.slice(0,12),additionalData:new TextEncoder().encode(sessionId)},key,data.slice(12));
+  return new TextDecoder().decode(plain);
+}
+async function findConsentReplay(env, sessionId, csrfValues, secret) {
+  const row=await env.OAUTH_DB.prepare("SELECT redirect_ciphertext,csrf_hash,expires_at FROM oauth_consent_results WHERE session_id=?").bind(sessionId).first();
+  if(!row)return null;if(row.expires_at<=Math.floor(Date.now()/1000))return {expired:true};
+  const csrfMatches=await Promise.all(csrfValues.map(async value=>safeEqual(await sha256(value),row.csrf_hash)));
+  if(!csrfMatches.some(Boolean))return {unavailable:true};
+  try{const url=new URL(await openConsentRedirect(row.redirect_ciphertext,sessionId,secret));if(url.protocol!=="https:"||!url.searchParams.has("code")||!url.searchParams.has("state"))throw new Error("Invalid redirect");return {redirectUrl:url.toString()};}catch{return {unavailable:true};}
+}
 function escapeHtml(value) {
   return String(value).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;").replace(/'/g, "&#39;");
 }
 function html(body, status = 200) {
-  return new Response(body, {
+  const nonce = randomToken(16);
+  const securedBody = body.replace(/<script>/g, '<script nonce="' + nonce + '">');
+  return new Response(securedBody, {
     status,
     headers: {
       "content-type": "text/html; charset=utf-8",
       "cache-control": "no-store",
       "x-content-type-options": "nosniff",
       "referrer-policy": "no-referrer",
-      "content-security-policy": "default-src 'none'; style-src 'unsafe-inline'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'",
+      "content-security-policy": "default-src 'none'; style-src 'unsafe-inline'; script-src 'nonce-" + nonce + "'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'",
     },
   });
 }
@@ -201,7 +225,7 @@ function authPage(sessionId, csrf, scope, errorText = "") {
     "offline_access": "Bağlantının yeniden giriş yapmadan sürdürülmesi",
   }[s] || s));
   const items = scopeLabels.map((label) => "<li>" + escapeHtml(label) + "</li>").join("");
-  return html("<!doctype html><html lang=\"tr\"><head><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width,initial-scale=1\"><title>Battlegrounds Blender bağlantısı</title><style>:root{color-scheme:dark}*{box-sizing:border-box}body{margin:0;min-height:100vh;display:grid;place-items:center;padding:20px;background:#0b1020;color:#edf2ff;font:16px system-ui,sans-serif}.panel{width:min(100%,480px);padding:26px;border:1px solid #34415f;border-radius:20px;background:#151d32;box-shadow:0 20px 70px #0007}h1{font-size:23px;margin:0 0 8px}p,li{color:#b8c4dc;line-height:1.55}ul{padding-left:22px}label{display:block;margin:20px 0 8px;font-weight:650}input{width:100%;padding:14px;border-radius:11px;border:1px solid #52617f;background:#0b1326;color:white;font:inherit}button{width:100%;margin-top:14px;padding:14px;border:0;border-radius:11px;background:#8da6ff;color:#081127;font-weight:750;font-size:15px}.error{color:#ffb4b4}.note{font-size:13px;color:#92a2c1}</style></head><body><main class=\"panel\"><h1>Battlegrounds Blender</h1><p>ChatGPT, Battlegrounds Chess için aşağıdaki izinleri istiyor:</p><ul>" + items + "</ul>" + (errorText ? "<p class=\"error\">" + escapeHtml(errorText) + "</p>" : "") + "<form method=\"post\" action=\"/authorize/consent?session=" + encodeURIComponent(sessionId) + "&amp;csrf=" + encodeURIComponent(csrf) + "\"><input type=\"hidden\" name=\"session\" value=\"" + escapeHtml(sessionId) + "\"><input type=\"hidden\" name=\"csrf\" value=\"" + escapeHtml(csrf) + "\"><label for=\"secret\">MCP_SHARED_SECRET</label><input id=\"secret\" name=\"secret\" type=\"password\" autocomplete=\"current-password\" required><button type=\"submit\">ChatGPT'ye izin ver</button></form><p class=\"note\">Gizli anahtar yalnızca bu bağlantı isteğini doğrulamak için kullanılır; sayfada veya tarayıcı depolamasında saklanmaz.</p></main></body></html>");
+  return html("<!doctype html><html lang=\"tr\"><head><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width,initial-scale=1\"><title>Battlegrounds Blender bağlantısı</title><style>:root{color-scheme:dark}*{box-sizing:border-box}body{margin:0;min-height:100vh;display:grid;place-items:center;padding:20px;background:#0b1020;color:#edf2ff;font:16px system-ui,sans-serif}.panel{width:min(100%,480px);padding:26px;border:1px solid #34415f;border-radius:20px;background:#151d32;box-shadow:0 20px 70px #0007}h1{font-size:23px;margin:0 0 8px}p,li{color:#b8c4dc;line-height:1.55}ul{padding-left:22px}label{display:block;margin:20px 0 8px;font-weight:650}input{width:100%;padding:14px;border-radius:11px;border:1px solid #52617f;background:#0b1326;color:white;font:inherit}button{width:100%;margin-top:14px;padding:14px;border:0;border-radius:11px;background:#8da6ff;color:#081127;font-weight:750;font-size:15px}.error{color:#ffb4b4}.note{font-size:13px;color:#92a2c1}</style></head><body><main class=\"panel\"><h1>Battlegrounds Blender</h1><p>ChatGPT, Battlegrounds Chess için aşağıdaki izinleri istiyor:</p><ul>" + items + "</ul>" + (errorText ? "<p class=\"error\">" + escapeHtml(errorText) + "</p>" : "") + "<form method=\"post\" action=\"/authorize/consent?session=" + encodeURIComponent(sessionId) + "&amp;csrf=" + encodeURIComponent(csrf) + "\"><input type=\"hidden\" name=\"session\" value=\"" + escapeHtml(sessionId) + "\"><input type=\"hidden\" name=\"csrf\" value=\"" + escapeHtml(csrf) + "\"><label for=\"secret\">MCP_SHARED_SECRET</label><input id=\"secret\" name=\"secret\" type=\"password\" autocomplete=\"current-password\" required><button type=\"submit\">ChatGPT'ye izin ver</button></form><script>const consentForm=document.querySelector('form');consentForm?.addEventListener('submit',()=>{const b=consentForm.querySelector('button[type=submit]');if(b){b.disabled=true;b.textContent='İşleniyor…';}});</script><p class=\"note\">Gizli anahtar yalnızca bu bağlantı isteğini doğrulamak için kullanılır; sayfada veya tarayıcı depolamasında saklanmaz.</p></main></body></html>");
 }
 
 async function authorizeStart(request, env, origin) {
@@ -224,6 +248,9 @@ async function authorizeStart(request, env, origin) {
   const sessionId = randomToken();
   const csrf = randomToken();
   const expiresAt = Math.floor(Date.now() / 1000) + 600;
+  // Opportunistically remove short-lived replay records and abandoned login sessions.
+  await env.OAUTH_DB.prepare("DELETE FROM oauth_consent_results WHERE expires_at<=?").bind(Math.floor(Date.now() / 1000)).run();
+  await env.OAUTH_DB.prepare("DELETE FROM oauth_login_sessions WHERE expires_at<=?").bind(Math.floor(Date.now() / 1000)).run();
   await env.OAUTH_DB.prepare(
     "INSERT INTO oauth_login_sessions (id,client_id,redirect_uri,state,code_challenge,resource,scope,csrf,expires_at) VALUES (?,?,?,?,?,?,?,?,?)"
   ).bind(sessionId, clientId, redirectUri, state, challenge, origin, scope, csrf, expiresAt).run();
@@ -275,16 +302,13 @@ async function authorizeConsent(request, env, origin) {
       : sessionCandidates[0].source;
 
   if (!foundSessions.length) {
-    const details = {
-      session_found: false,
-      session_expired: null,
-      csrf_match: null,
-      candidate_source: candidateSource,
-      db_lookup_count: sessionCandidates.length,
-      candidate_id_count: sessionCandidates.length,
-    };
-    oauthDiagnostic("consent_rejected", { reason: "session_not_found", ...details });
-    return consentJsonError("invalid_request", "OAUTH_SESSION_NOT_FOUND", "Bu istek için geçerli bir OAuth oturumu bulunamadı.", 404, details);
+    const replay=sessionCandidates.length===1?await findConsentReplay(env,sessionCandidates[0].id,csrfValues,env.MCP_SHARED_SECRET||""):null;
+    if(replay?.redirectUrl){oauthDiagnostic("consent_replayed",{result:"existing_redirect_reused"});return Response.redirect(replay.redirectUrl,302);}
+    if(replay?.expired)return consentJsonError("invalid_request","OAUTH_CONSENT_RESULT_EXPIRED","Önceki onay sonucu zaman aşımına uğramış. Bağlantıyı yeniden başlat.",410,{replay_available:false});
+    if(replay?.unavailable)return consentJsonError("server_error","OAUTH_CONSENT_REPLAY_UNAVAILABLE","Önceki onay sonucu güvenli biçimde doğrulanamadı. Bağlantıyı yeniden başlat.",503,{replay_available:false});
+    const details = {session_found:false,session_expired:null,csrf_match:null,candidate_source:candidateSource,db_lookup_count:sessionCandidates.length,candidate_id_count:sessionCandidates.length};
+    oauthDiagnostic("consent_rejected",{reason:"session_not_found",...details});
+    return consentJsonError("invalid_request","OAUTH_SESSION_NOT_FOUND","Bu istek için geçerli bir OAuth oturumu bulunamadı.",404,details);
   }
 
   const unexpiredSessions = foundSessions.filter(({ session }) => session.expires_at > now);
@@ -326,26 +350,20 @@ async function authorizeConsent(request, env, origin) {
     oauthDiagnostic("consent_rejected", { reason: "shared_secret_mismatch" });
     return authPage(sessionId, csrf, session.scope, "Gizli anahtar doğrulanamadı. Tekrar dene.");
   }
-  const consumed = await env.OAUTH_DB.prepare("DELETE FROM oauth_login_sessions WHERE id=? RETURNING *").bind(sessionId).first();
-  if (!consumed) {
-    oauthDiagnostic("consent_rejected", { reason: "session_already_consumed" });
-    return consentJsonError("invalid_request", "OAUTH_SESSION_ALREADY_CONSUMED", "Bu OAuth oturumu daha önce tamamlanmış veya tüketilmiş. İkinci istek yinelenmiş olabilir.", 409);
-  }
-  const code = randomToken(32);
-  const expiresAt = Math.floor(Date.now() / 1000) + 120;
-  await env.OAUTH_DB.prepare(
-    "INSERT INTO oauth_authorization_codes (code_hash,client_id,redirect_uri,code_challenge,resource,scope,expires_at) VALUES (?,?,?,?,?,?,?)"
-  ).bind(await sha256(code), consumed.client_id, consumed.redirect_uri, consumed.code_challenge, consumed.resource, consumed.scope, expiresAt).run();
-  const redirect = new URL(consumed.redirect_uri);
-  redirect.searchParams.set("code", code);
-  redirect.searchParams.set("state", consumed.state);
-  redirect.searchParams.set("iss", origin);
-  oauthDiagnostic("consent_approved", {
-    result: "authorization_code_created",
-    redirect_status: 302,
-    scope_count: consumed.scope.split(/\s+/).filter(Boolean).length,
-  });
-  return Response.redirect(redirect.toString(), 302);
+  // Store the replayable redirect encrypted before consuming the login session.
+  const code=randomToken(32), expiresAt=Math.floor(Date.now()/1000)+120;
+  const redirect=new URL(session.redirect_uri);
+  redirect.searchParams.set("code",code);redirect.searchParams.set("state",session.state);redirect.searchParams.set("iss",origin);
+  const redirectCiphertext=await sealConsentRedirect(redirect.toString(),sessionId,env.MCP_SHARED_SECRET);
+  await env.OAUTH_DB.prepare("INSERT INTO oauth_authorization_codes (code_hash,client_id,redirect_uri,code_challenge,resource,scope,expires_at) VALUES (?,?,?,?,?,?,?)")
+    .bind(await sha256(code),session.client_id,session.redirect_uri,session.code_challenge,session.resource,session.scope,expiresAt).run();
+  await env.OAUTH_DB.prepare("INSERT INTO oauth_consent_results (session_id,redirect_ciphertext,csrf_hash,expires_at) VALUES (?,?,?,?) ON CONFLICT(session_id) DO NOTHING")
+    .bind(sessionId,redirectCiphertext,await sha256(session.csrf),expiresAt).run();
+  const replay=await findConsentReplay(env,sessionId,[session.csrf],env.MCP_SHARED_SECRET);
+  if(!replay?.redirectUrl){oauthDiagnostic("consent_result_unavailable",{result:"safe_replay_failed"});return consentJsonError("server_error","OAUTH_CONSENT_RESULT_UNAVAILABLE","Onay sonucu güvenli biçimde kaydedilemedi. Bağlantıyı yeniden başlat.",503,{replay_available:false});}
+  await env.OAUTH_DB.prepare("DELETE FROM oauth_login_sessions WHERE id=?").bind(sessionId).run();
+  oauthDiagnostic("consent_approved",{result:"authorization_code_created",redirect_status:302,scope_count:session.scope.split(/\s+/).filter(Boolean).length});
+  return Response.redirect(replay.redirectUrl,302);
 }
 
 async function verifyClientAssertion(form, clientId, metadata, origin, env) {
