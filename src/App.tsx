@@ -1,4 +1,5 @@
-import { useMemo, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
+import { AudioEngine, type MusicMode } from './audio'
 import { Chess, type Move, type Square } from 'chess.js'
 import Board3D from './Board3D'
 
@@ -16,6 +17,37 @@ export default function App() {
   const [boardMode, setBoardMode] = useState<'2d' | '3d'>('2d')
   const [cameraReset, setCameraReset] = useState(0)
   const [lastMove, setLastMove] = useState<Move | null>(null)
+  const audioRef = useRef<AudioEngine | null>(null)
+  const [audioEnabled, setAudioEnabled] = useState(false)
+  const [audioPanelOpen, setAudioPanelOpen] = useState(false)
+  const [audioMuted, setAudioMuted] = useState(false)
+  const [masterVolume, setMasterVolume] = useState(0.72)
+  const [musicVolume, setMusicVolume] = useState(0.34)
+  const [effectsVolume, setEffectsVolume] = useState(0.62)
+  const [musicMode, setMusicMode] = useState<MusicMode>('match')
+
+  useEffect(() => () => audioRef.current?.dispose(), [])
+
+  async function activateAudio() {
+    if (!audioRef.current) audioRef.current = new AudioEngine()
+    try {
+      await audioRef.current.enable()
+      audioRef.current.setMasterVolume(masterVolume)
+      audioRef.current.setMusicVolume(musicVolume)
+      audioRef.current.setEffectsVolume(effectsVolume)
+      audioRef.current.setMuted(audioMuted)
+      audioRef.current.setMode(musicMode)
+      setAudioEnabled(true)
+      setAudioPanelOpen(true)
+    } catch {
+      setNotice('Ses sistemi başlatılamadı. Tarayıcı ses iznini kontrol et.')
+    }
+  }
+
+  function changeMusicMode(mode: MusicMode) {
+    setMusicMode(mode)
+    audioRef.current?.setMode(mode)
+  }
 
   const pieces = useMemo(() => game.board().flatMap((row, rowIndex) => row.flatMap((piece, colIndex) => piece ? [{ square: (String.fromCharCode(97 + colIndex) + (8 - rowIndex)) as Square, type: piece.type, color: piece.color }] : [])), [game])
 
@@ -34,6 +66,15 @@ export default function App() {
       try {
         const playedMove = game.move({ from: selected, to: square, promotion: 'q' })
         setLastMove(playedMove)
+        audioRef.current?.playMove(Boolean(playedMove.captured))
+        if (game.isCheck()) {
+          audioRef.current?.setMode('battle')
+          audioRef.current?.playCheck()
+          setMusicMode('battle')
+        } else {
+          audioRef.current?.setMode('match')
+          setMusicMode('match')
+        }
         setGame(new Chess(game.fen()))
         setSelected(null)
         setLegalTargets([])
@@ -57,6 +98,8 @@ export default function App() {
   function resetGame() {
     setGame(new Chess())
     setLastMove(null)
+    audioRef.current?.setMode('match')
+    setMusicMode('match')
     setSelected(null)
     setLegalTargets([])
     setNotice('Yeni maç · Beyazın sırası')
@@ -73,8 +116,19 @@ export default function App() {
           <span className="brand-mark">♜</span>
           <span><strong>BATTLEGROUNDS</strong><small>CHESS</small></span>
         </a>
-        <div className="top-actions"><span className="online-dot" /> <span>PROTOTİP 0.2</span></div>
+        <div className="top-actions"><button className="audio-toggle" onClick={() => audioEnabled ? setAudioPanelOpen(value => !value) : void activateAudio()}>{audioEnabled ? '♫ SES AYARLARI' : '♫ SESİ ETKİNLEŞTİR'}</button><span className="online-dot" /> <span>PROTOTİP 0.3</span></div>
       </header>
+
+      {audioPanelOpen && <section className="audio-console" aria-label="Ses ayarları">
+        <div className="audio-console-head"><div><span className="panel-label">AUDIO IDENTITY</span><strong>Sinematik ses sistemi</strong></div><button className="audio-close" onClick={() => setAudioPanelOpen(false)} aria-label="Ses ayarlarını kapat">×</button></div>
+        {!audioEnabled ? <button className="primary-button" onClick={() => void activateAudio()}>Sesi etkinleştir</button> : <>
+          <div className="audio-mode-row"><span className="audio-caption">MÜZİK SAHNESİ</span><div className="audio-mode-buttons">{(['menu','match','battle'] as MusicMode[]).map(mode => <button key={mode} className={musicMode === mode ? 'audio-mode active' : 'audio-mode'} onClick={() => changeMusicMode(mode)}>{mode === 'menu' ? 'MENÜ' : mode === 'match' ? 'MAÇ' : 'SAVAŞ'}</button>)}</div></div>
+          <label className="audio-slider"><span>Genel ses <b>{Math.round(masterVolume * 100)}%</b></span><input type="range" min="0" max="1" step="0.01" value={masterVolume} onChange={event => { const value = Number(event.target.value); setMasterVolume(value); audioRef.current?.setMasterVolume(value) }} /></label>
+          <label className="audio-slider"><span>Müzik <b>{Math.round(musicVolume * 100)}%</b></span><input type="range" min="0" max="1" step="0.01" value={musicVolume} onChange={event => { const value = Number(event.target.value); setMusicVolume(value); audioRef.current?.setMusicVolume(value) }} /></label>
+          <label className="audio-slider"><span>Efektler <b>{Math.round(effectsVolume * 100)}%</b></span><input type="range" min="0" max="1" step="0.01" value={effectsVolume} onChange={event => { const value = Number(event.target.value); setEffectsVolume(value); audioRef.current?.setEffectsVolume(value) }} /></label>
+          <button className="secondary-button audio-mute" onClick={() => { const value = !audioMuted; setAudioMuted(value); audioRef.current?.setMuted(value) }}>{audioMuted ? '♫ Sesi aç' : '⌁ Tüm sesleri kapat'}</button>
+        </>}
+      </section>}
 
       <section className="intro">
         <div className="eyebrow">STRATEJİ · TAKTİK · HÂKİMİYET</div>
