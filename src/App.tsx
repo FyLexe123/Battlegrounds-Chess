@@ -16,6 +16,7 @@ export default function App() {
   const [orientation, setOrientation] = useState<'white' | 'black'>('white')
   const [boardMode, setBoardMode] = useState<'2d' | '3d'>('2d')
   const [cameraReset, setCameraReset] = useState(0)
+  const [cameraMode, setCameraMode] = useState<'free' | 'follow' | 'cinematic'>('follow')
   const [lastMove, setLastMove] = useState<Move | null>(null)
   const audioRef = useRef<AudioEngine | null>(null)
   const [audioEnabled, setAudioEnabled] = useState(false)
@@ -66,6 +67,7 @@ export default function App() {
       try {
         const playedMove = game.move({ from: selected, to: square, promotion: 'q' })
         setLastMove(playedMove)
+        setCameraMode(playedMove.captured || game.isCheck() ? 'cinematic' : 'follow')
         audioRef.current?.playMove(Boolean(playedMove.captured))
         if (game.isCheck()) {
           audioRef.current?.setMode('battle')
@@ -98,6 +100,7 @@ export default function App() {
   function resetGame() {
     setGame(new Chess())
     setLastMove(null)
+    setCameraMode('follow')
     audioRef.current?.setMode('match')
     setMusicMode('match')
     setSelected(null)
@@ -166,7 +169,7 @@ export default function App() {
           </div>
           {boardMode === '3d' ? (
             <div className="board-frame board-frame-3d">
-              <Board3D resetKey={cameraReset} pieces={pieces} selected={selected} legalTargets={legalTargets} lastMove={lastMove} checkSquare={game.isCheck() ? pieces.find(piece => piece.type === 'k' && piece.color === game.turn())?.square ?? null : null} onSquareClick={chooseSquare} />
+              <Board3D resetKey={cameraReset} cameraMode={cameraMode} focusSquare={selected ?? lastMove?.to ?? 'e4'} onCameraModeChange={setCameraMode} pieces={pieces} selected={selected} legalTargets={legalTargets} lastMove={lastMove} checkSquare={game.isCheck() ? pieces.find(piece => piece.type === 'k' && piece.color === game.turn())?.square ?? null : null} onSquareClick={chooseSquare} />
               <button className="camera-reset" onClick={() => setCameraReset(value => value + 1)}>◎ Kamerayı sıfırla</button>
             </div>
           ) : (
