@@ -1,6 +1,9 @@
 import { useEffect, useRef, useState } from 'react'
 import {
   type AbstractMesh,
+  Animation,
+  CubicEase,
+  EasingFunction,
   ArcRotateCamera,
   Color3,
   Color4,
@@ -15,7 +18,7 @@ import {
   TransformNode,
   Vector3,
 } from '@babylonjs/core'
-import { type Square } from 'chess.js'
+import { type Move, type Square } from 'chess.js'
 import '@babylonjs/loaders/glTF'
 
 type PieceView = { square: Square; type: 'p' | 'n' | 'b' | 'r' | 'q' | 'k'; color: 'w' | 'b' }
@@ -25,9 +28,11 @@ type Board3DProps = {
   selected: Square | null
   legalTargets: Square[]
   onSquareClick: (square: Square) => void
+  lastMove: Move | null
+  checkSquare: Square | null
 }
 
-export default function Board3D({ resetKey, pieces, selected, legalTargets, onSquareClick }: Board3DProps) {
+export default function Board3D({ resetKey, pieces, selected, legalTargets, lastMove, checkSquare, onSquareClick }: Board3DProps) {
   const canvasRef = useRef<HTMLCanvasElement>(null)
   const cameraRef = useRef<ArcRotateCamera | null>(null)
   const sceneRef = useRef<Scene | null>(null)
@@ -287,11 +292,61 @@ export default function Board3D({ resetKey, pieces, selected, legalTargets, onSq
   }, [pieces, sceneReady])
 
   useEffect(() => {
+    const scene = sceneRef.current
+    if (!scene || !sceneReady || !lastMove) return
+
+    const squarePosition = (square: Square, height = 0.08) => new Vector3(
+      square.charCodeAt(0) - 97 - 3.5,
+      height,
+      3.5 - (Number(square[1]) - 1)
+    )
+    const animateRoot = (root: TransformNode, from: Square, to: Square) => {
+      root.position.copyFrom(squarePosition(from))
+      const animation = new Animation('piece-move-' + from + '-' + to, 'position', 60, Animation.ANIMATIONTYPE_VECTOR3, Animation.ANIMATIONLOOPMODE_CONSTANT)
+      animation.setKeys([
+        { frame: 0, value: squarePosition(from) },
+        { frame: 13, value: squarePosition(to, 0.48) },
+        { frame: 30, value: squarePosition(to) },
+      ])
+      const easing = new CubicEase()
+      easing.setEasingMode(EasingFunction.EASINGMODE_EASEOUT)
+      animation.setEasingFunction(easing)
+      scene.beginDirectAnimation(root, [animation], 0, 30, false)
+    }
+
+    const movingRoot = pieceRootsRef.current.find(root => root.name === 'piece-' + lastMove.to)
+    if (movingRoot) animateRoot(movingRoot, lastMove.from, lastMove.to)
+
+    if (lastMove.flags.includes('k') || lastMove.flags.includes('q')) {
+      const rank = lastMove.color === 'w' ? '1' : '8'
+      const rookFrom = (lastMove.flags.includes('k') ? 'h' : 'a') + rank as Square
+      const rookTo = (lastMove.flags.includes('k') ? 'f' : 'd') + rank as Square
+      const rookRoot = pieceRootsRef.current.find(root => root.name === 'piece-' + rookTo)
+      if (rookRoot) animateRoot(rookRoot, rookFrom, rookTo)
+    }
+
+    if (lastMove.captured) {
+      const impact = MeshBuilder.CreateTorus('capture-impact', { diameter: 0.72, thickness: 0.055, tessellation: 32 }, scene)
+      impact.position.copyFrom(squarePosition(lastMove.to, 0.12))
+      const impactMaterial = new StandardMaterial('capture-impact-material', scene)
+      impactMaterial.diffuseColor = new Color3(0.25, 0.72, 1)
+      impactMaterial.emissiveColor = new Color3(0.08, 0.34, 0.8)
+      impact.material = impactMaterial
+      const pulse = new Animation('capture-pulse', 'scaling', 60, Animation.ANIMATIONTYPE_VECTOR3, Animation.ANIMATIONLOOPMODE_CONSTANT)
+      pulse.setKeys([{ frame: 0, value: new Vector3(0.15, 0.15, 0.15) }, { frame: 24, value: new Vector3(2.2, 2.2, 2.2) }])
+      scene.beginDirectAnimation(impact, [pulse], 0, 24, false, 1, () => {
+        impact.dispose()
+        impactMaterial.dispose()
+      })
+    }
+  }, [lastMove, sceneReady, pieces])
+
+  useEffect(() => {
     if (!sceneReady) return
     squareMeshesRef.current.forEach((mesh, square) => {
       const active = selected === square || legalTargets.includes(square)
       mesh.renderOutline = active
-      mesh.outlineColor = selected === square ? new Color3(0.22, 0.58, 1) : new Color3(0.35, 0.9, 0.62)
+      mesh.outlineColor = checkSquare === square ? new Color3(1, 0.18, 0.22) : selected === square ? new Color3(0.22, 0.58, 1) : new Color3(0.35, 0.9, 0.62)
       mesh.outlineWidth = 0.06
     })
     pieceRootsRef.current.forEach(root => {
@@ -299,11 +354,11 @@ export default function Board3D({ resetKey, pieces, selected, legalTargets, onSq
         const square = mesh.metadata?.square as Square | undefined
         const active = square === selected || (square ? legalTargets.includes(square) : false)
         mesh.renderOutline = active
-        mesh.outlineColor = square === selected ? new Color3(0.22, 0.58, 1) : new Color3(0.35, 0.9, 0.62)
+        mesh.outlineColor = checkSquare === square ? new Color3(1, 0.18, 0.22) : square === selected ? new Color3(0.22, 0.58, 1) : new Color3(0.35, 0.9, 0.62)
         mesh.outlineWidth = 0.07
       })
     })
-  }, [selected, legalTargets, sceneReady, pieces])
+  }, [selected, legalTargets, sceneReady, pieces, checkSquare])
 
   return (
     <div className="arena-3d">
