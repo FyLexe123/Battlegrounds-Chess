@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import {
+  type AbstractMesh,
   ArcRotateCamera,
   Color3,
   Color4,
@@ -7,40 +8,52 @@ import {
   Engine,
   HemisphericLight,
   MeshBuilder,
+  PointerEventTypes,
   Scene,
   ShadowGenerator,
   StandardMaterial,
+  TransformNode,
   Vector3,
 } from '@babylonjs/core'
+import { type Square } from 'chess.js'
 import '@babylonjs/loaders/glTF'
 
-type Board3DProps = { resetKey: number }
+type PieceView = { square: Square; type: 'p' | 'n' | 'b' | 'r' | 'q' | 'k'; color: 'w' | 'b' }
+type Board3DProps = {
+  resetKey: number
+  pieces: PieceView[]
+  selected: Square | null
+  legalTargets: Square[]
+  onSquareClick: (square: Square) => void
+}
 
-export default function Board3D({ resetKey }: Board3DProps) {
+export default function Board3D({ resetKey, pieces, selected, legalTargets, onSquareClick }: Board3DProps) {
   const canvasRef = useRef<HTMLCanvasElement>(null)
   const cameraRef = useRef<ArcRotateCamera | null>(null)
+  const sceneRef = useRef<Scene | null>(null)
+  const shadowsRef = useRef<ShadowGenerator | null>(null)
+  const whiteMaterialRef = useRef<StandardMaterial | null>(null)
+  const blackMaterialRef = useRef<StandardMaterial | null>(null)
+  const pieceRootsRef = useRef<TransformNode[]>([])
+  const squareMeshesRef = useRef<Map<Square, AbstractMesh>>(new Map())
+  const onSquareClickRef = useRef(onSquareClick)
   const [assetState, setAssetState] = useState('3D arena hazırlanıyor…')
+  const [sceneReady, setSceneReady] = useState(false)
+
+  useEffect(() => {
+    onSquareClickRef.current = onSquareClick
+  }, [onSquareClick])
 
   useEffect(() => {
     const canvas = canvasRef.current
     if (!canvas) return
 
-    const engine = new Engine(canvas, true, {
-      antialias: true,
-      stencil: true,
-      preserveDrawingBuffer: false,
-    })
+    const engine = new Engine(canvas, true, { antialias: true, stencil: true, preserveDrawingBuffer: false })
     const scene = new Scene(engine)
+    sceneRef.current = scene
     scene.clearColor = new Color4(0.025, 0.04, 0.07, 1)
 
-    const camera = new ArcRotateCamera(
-      'arena-camera',
-      -Math.PI / 2,
-      1.12,
-      13,
-      Vector3.Zero(),
-      scene,
-    )
+    const camera = new ArcRotateCamera('arena-camera', -Math.PI / 2, 1.12, 13, Vector3.Zero(), scene)
     camera.lowerRadiusLimit = 9
     camera.upperRadiusLimit = 22
     camera.wheelPrecision = 42
@@ -55,11 +68,7 @@ export default function Board3D({ resetKey }: Board3DProps) {
     ambient.diffuse = new Color3(0.72, 0.82, 1)
     ambient.groundColor = new Color3(0.12, 0.16, 0.24)
 
-    const keyLight = new DirectionalLight(
-      'arena-key-light',
-      new Vector3(-0.55, -1, -0.45),
-      scene,
-    )
+    const keyLight = new DirectionalLight('arena-key-light', new Vector3(-0.55, -1, -0.45), scene)
     keyLight.position = new Vector3(-7, 13, -8)
     keyLight.intensity = 2.1
     keyLight.shadowMinZ = 1
@@ -69,11 +78,21 @@ export default function Board3D({ resetKey }: Board3DProps) {
     shadows.useBlurExponentialShadowMap = true
     shadows.blurKernel = 24
     shadows.setDarkness(0.32)
+    shadowsRef.current = shadows
 
-    const floor = MeshBuilder.CreateGround('arena-floor', {
-      width: 160,
-      height: 160,
-    }, scene)
+    const whiteMaterial = new StandardMaterial('white-chess-metal', scene)
+    whiteMaterial.diffuseColor = new Color3(0.72, 0.82, 0.94)
+    whiteMaterial.specularColor = new Color3(0.95, 0.98, 1)
+    whiteMaterial.emissiveColor = new Color3(0.035, 0.045, 0.065)
+    whiteMaterialRef.current = whiteMaterial
+
+    const blackMaterial = new StandardMaterial('obsidian-chess-metal', scene)
+    blackMaterial.diffuseColor = new Color3(0.035, 0.075, 0.13)
+    blackMaterial.specularColor = new Color3(0.35, 0.48, 0.68)
+    blackMaterial.emissiveColor = new Color3(0.008, 0.018, 0.035)
+    blackMaterialRef.current = blackMaterial
+
+    const floor = MeshBuilder.CreateGround('arena-floor', { width: 160, height: 160 }, scene)
     floor.position.y = -0.43
     const floorMaterial = new StandardMaterial('arena-floor-material', scene)
     floorMaterial.diffuseColor = new Color3(0.025, 0.04, 0.065)
@@ -81,14 +100,15 @@ export default function Board3D({ resetKey }: Board3DProps) {
     floor.material = floorMaterial
     floor.receiveShadows = true
 
-    let disposed = false
+    const attachSquare = (mesh: AbstractMesh, file: number, rank: number) => {
+      const square = (String.fromCharCode(97 + file) + (rank + 1)) as Square
+      mesh.metadata = { ...(mesh.metadata ?? {}), square }
+      mesh.isPickable = true
+      squareMeshesRef.current.set(square, mesh)
+    }
 
     const addFallbackBoard = () => {
-      const foundation = MeshBuilder.CreateBox('fallback-foundation', {
-        width: 8.55,
-        depth: 8.55,
-        height: 0.3,
-      }, scene)
+      const foundation = MeshBuilder.CreateBox('fallback-foundation', { width: 8.55, depth: 8.55, height: 0.3 }, scene)
       foundation.position.y = -0.18
       const baseMaterial = new StandardMaterial('fallback-base-material', scene)
       baseMaterial.diffuseColor = new Color3(0.025, 0.045, 0.075)
@@ -97,59 +117,62 @@ export default function Board3D({ resetKey }: Board3DProps) {
 
       for (let rank = 0; rank < 8; rank += 1) {
         for (let file = 0; file < 8; file += 1) {
-          const tile = MeshBuilder.CreateBox(`fallback-square-${file}-${rank}`, {
-            width: 0.99,
-            depth: 0.99,
-            height: 0.12,
-          }, scene)
-          tile.position.set(file - 3.5, 0.03, rank - 3.5)
-          const material = new StandardMaterial(`fallback-material-${file}-${rank}`, scene)
-          material.diffuseColor = (file + rank) % 2 === 0
-            ? new Color3(0.62, 0.72, 0.84)
-            : new Color3(0.055, 0.09, 0.15)
+          const tile = MeshBuilder.CreateBox('fallback-square-' + file + '-' + rank, { width: 0.99, depth: 0.99, height: 0.12 }, scene)
+          tile.position.set(file - 3.5, 0.03, 3.5 - rank)
+          const material = new StandardMaterial('fallback-material-' + file + '-' + rank, scene)
+          material.diffuseColor = (file + rank) % 2 === 0 ? new Color3(0.62, 0.72, 0.84) : new Color3(0.055, 0.09, 0.15)
           material.specularColor = new Color3(0.28, 0.34, 0.42)
           tile.material = material
           tile.receiveShadows = true
           shadows.addShadowCaster(tile)
+          attachSquare(tile, file, rank)
         }
       }
     }
 
+    const observer = scene.onPointerObservable.add((pointerInfo) => {
+      if (pointerInfo.type !== PointerEventTypes.POINTERPICK) return
+      const pick = scene.pick(scene.pointerX, scene.pointerY, mesh => Boolean(mesh.metadata?.square))
+      const square = pick?.hit ? pick.pickedMesh?.metadata?.square as Square | undefined : undefined
+      if (square) onSquareClickRef.current(square)
+    })
+
+    let disposed = false
     void (async () => {
       try {
         const { SceneLoader } = await import('@babylonjs/core')
-        const imported = await SceneLoader.ImportMeshAsync(
-          '',
-          '/blender-output/',
-          'starter-board.glb',
-          scene,
-        )
+        const imported = await SceneLoader.ImportMeshAsync('', '/blender-output/', 'starter-board.glb', scene)
         if (disposed) return
-        imported.meshes.forEach((mesh) => {
+        imported.meshes.forEach(mesh => {
           mesh.receiveShadows = true
+          const match = /Square_(\d+)_(\d+)/.exec(mesh.name)
+          if (match) attachSquare(mesh, Number(match[1]), Number(match[2]))
           if (mesh.getTotalVertices() > 0) shadows.addShadowCaster(mesh)
         })
-        setAssetState('BLENDER MODELİ YÜKLENDİ')
+        setAssetState('BLENDER MODELİ · 3D TAŞLAR AKTİF')
       } catch (error) {
         if (disposed) return
         console.error('Starter board GLB could not be loaded:', error)
         addFallbackBoard()
         setAssetState('YEDEK 3D TAHTA · GLB YÜKLENEMEDİ')
       }
+      setSceneReady(true)
     })()
 
-    engine.runRenderLoop(() => {
-      if (!disposed) scene.render()
-    })
-
+    engine.runRenderLoop(() => { if (!disposed) scene.render() })
     const resize = () => engine.resize()
     window.addEventListener('resize', resize)
 
     return () => {
       disposed = true
+      scene.onPointerObservable.remove(observer)
       window.removeEventListener('resize', resize)
       camera.detachControl()
       cameraRef.current = null
+      sceneRef.current = null
+      shadowsRef.current = null
+      squareMeshesRef.current.clear()
+      pieceRootsRef.current = []
       scene.dispose()
       engine.dispose()
     }
@@ -164,11 +187,129 @@ export default function Board3D({ resetKey }: Board3DProps) {
     camera.setTarget(Vector3.Zero())
   }, [resetKey])
 
+  useEffect(() => {
+    const scene = sceneRef.current
+    const shadows = shadowsRef.current
+    const whiteMaterial = whiteMaterialRef.current
+    const blackMaterial = blackMaterialRef.current
+    if (!scene || !sceneReady || !whiteMaterial || !blackMaterial) return
+
+    pieceRootsRef.current.forEach(root => {
+      root.getChildMeshes().forEach(mesh => mesh.dispose(false, false))
+      root.dispose()
+    })
+    pieceRootsRef.current = []
+
+    const createPiece = (piece: PieceView) => {
+      const root = new TransformNode('piece-' + piece.square, scene)
+      const file = piece.square.charCodeAt(0) - 97
+      const rank = Number(piece.square[1])
+      root.position.set(file - 3.5, 0.08, 3.5 - (rank - 1))
+      const material = piece.color === 'w' ? whiteMaterial : blackMaterial
+
+      const cylinder = (name: string, top: number, bottom: number, height: number, y: number) => {
+        const mesh = MeshBuilder.CreateCylinder(name, { diameterTop: top, diameterBottom: bottom, height, tessellation: 12 }, scene)
+        mesh.parent = root
+        mesh.position.y = y
+        mesh.material = material
+        mesh.metadata = { square: piece.square }
+        shadows?.addShadowCaster(mesh)
+      }
+      const sphere = (name: string, diameter: number, y: number) => {
+        const mesh = MeshBuilder.CreateSphere(name, { diameter, segments: 12 }, scene)
+        mesh.parent = root
+        mesh.position.y = y
+        mesh.material = material
+        mesh.metadata = { square: piece.square }
+        shadows?.addShadowCaster(mesh)
+      }
+      const box = (name: string, width: number, height: number, depth: number, x: number, y: number, z: number) => {
+        const mesh = MeshBuilder.CreateBox(name, { width, height, depth }, scene)
+        mesh.parent = root
+        mesh.position.set(x, y, z)
+        mesh.material = material
+        mesh.metadata = { square: piece.square }
+        shadows?.addShadowCaster(mesh)
+      }
+      const torus = (name: string, diameter: number, thickness: number, y: number) => {
+        const mesh = MeshBuilder.CreateTorus(name, { diameter, thickness, tessellation: 16 }, scene)
+        mesh.parent = root
+        mesh.position.y = y
+        mesh.material = material
+        mesh.metadata = { square: piece.square }
+        shadows?.addShadowCaster(mesh)
+      }
+
+      cylinder('piece-base', 0.58, 0.64, 0.14, 0.07)
+      if (piece.type === 'p') {
+        cylinder('pawn-stem', 0.19, 0.27, 0.36, 0.31)
+        sphere('pawn-head', 0.28, 0.56)
+      } else if (piece.type === 'r') {
+        cylinder('rook-body', 0.34, 0.42, 0.46, 0.36)
+        cylinder('rook-cap', 0.55, 0.55, 0.12, 0.65)
+        for (const x of [-0.16, 0.16]) for (const z of [-0.16, 0.16]) box('rook-merlon', 0.12, 0.15, 0.12, x, 0.78, z)
+      } else if (piece.type === 'n') {
+        cylinder('knight-neck', 0.27, 0.40, 0.38, 0.34)
+        sphere('knight-head', 0.38, 0.62)
+        const muzzle = MeshBuilder.CreateCylinder('knight-muzzle', { diameterTop: 0.06, diameterBottom: 0.20, height: 0.24, tessellation: 10 }, scene)
+        muzzle.parent = root
+        muzzle.position.set(0, 0.62, -0.18)
+        muzzle.rotation.x = -0.55
+        muzzle.material = material
+        muzzle.metadata = { square: piece.square }
+        shadows?.addShadowCaster(muzzle)
+      } else if (piece.type === 'b') {
+        cylinder('bishop-stem', 0.22, 0.30, 0.42, 0.35)
+        sphere('bishop-orb', 0.31, 0.62)
+        cylinder('bishop-point', 0.02, 0.23, 0.24, 0.84)
+        torus('bishop-collar', 0.36, 0.045, 0.55)
+      } else if (piece.type === 'q') {
+        cylinder('queen-stem', 0.24, 0.32, 0.48, 0.38)
+        sphere('queen-crown', 0.34, 0.66)
+        torus('queen-coronet', 0.46, 0.05, 0.82)
+        for (let i = 0; i < 5; i += 1) {
+          const angle = (Math.PI * 2 * i) / 5
+          sphere('queen-jewel-' + i, 0.10, 0.86)
+          const jewel = root.getChildMeshes().slice(-1)[0]
+          jewel.position.x = Math.cos(angle) * 0.20
+          jewel.position.z = Math.sin(angle) * 0.20
+        }
+      } else {
+        cylinder('king-stem', 0.24, 0.32, 0.50, 0.39)
+        sphere('king-orb', 0.24, 0.70)
+        box('king-cross-vertical', 0.10, 0.30, 0.10, 0, 0.91, 0)
+        box('king-cross-horizontal', 0.28, 0.10, 0.10, 0, 0.92, 0)
+      }
+      pieceRootsRef.current.push(root)
+    }
+
+    pieces.forEach(createPiece)
+  }, [pieces, sceneReady])
+
+  useEffect(() => {
+    if (!sceneReady) return
+    squareMeshesRef.current.forEach((mesh, square) => {
+      const active = selected === square || legalTargets.includes(square)
+      mesh.renderOutline = active
+      mesh.outlineColor = selected === square ? new Color3(0.22, 0.58, 1) : new Color3(0.35, 0.9, 0.62)
+      mesh.outlineWidth = 0.06
+    })
+    pieceRootsRef.current.forEach(root => {
+      root.getChildMeshes().forEach(mesh => {
+        const square = mesh.metadata?.square as Square | undefined
+        const active = square === selected || (square ? legalTargets.includes(square) : false)
+        mesh.renderOutline = active
+        mesh.outlineColor = square === selected ? new Color3(0.22, 0.58, 1) : new Color3(0.35, 0.9, 0.62)
+        mesh.outlineWidth = 0.07
+      })
+    })
+  }, [selected, legalTargets, sceneReady, pieces])
+
   return (
     <div className="arena-3d">
       <canvas ref={canvasRef} className="arena-canvas" aria-label="Etkileşimli 3D satranç arenası" />
       <div className="arena-state" aria-live="polite">{assetState}</div>
-      <div className="arena-tip">SÜRÜKLE · DÖNDÜR <span>•</span> İKİ PARMAKLA YAKINLAŞTIR</div>
+      <div className="arena-tip">TAŞA DOKUN · HEDEF KAREYE DOKUN <span>•</span> SÜRÜKLE · KAMERAYI DÖNDÜR</div>
     </div>
   )
 }
