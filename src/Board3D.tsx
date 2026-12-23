@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import {
-  AbstractMesh,
+  type AbstractMesh,
   ArcRotateCamera,
   Color3,
   Color4,
