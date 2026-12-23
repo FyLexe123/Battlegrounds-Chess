@@ -16,6 +16,8 @@ export default function App() {
   const [boardMode, setBoardMode] = useState<'2d' | '3d'>('2d')
   const [cameraReset, setCameraReset] = useState(0)
 
+  const pieces = useMemo(() => game.board().flatMap((row, rowIndex) => row.flatMap((piece, colIndex) => piece ? [{ square: (String.fromCharCode(97 + colIndex) + (8 - rowIndex)) as Square, type: piece.type, color: piece.color }] : [])), [game])
+
   const files = useMemo(() => orientation === 'white'
     ? ['a', 'b', 'c', 'd', 'e', 'f', 'g', 'h']
     : ['h', 'g', 'f', 'e', 'd', 'c', 'b', 'a'], [orientation])
@@ -107,7 +109,7 @@ export default function App() {
           </div>
           {boardMode === '3d' ? (
             <div className="board-frame board-frame-3d">
-              <Board3D resetKey={cameraReset} />
+              <Board3D resetKey={cameraReset} pieces={pieces} selected={selected} legalTargets={legalTargets} onSquareClick={chooseSquare} />
               <button className="camera-reset" onClick={() => setCameraReset(value => value + 1)}>◎ Kamerayı sıfırla</button>
             </div>
           ) : (
