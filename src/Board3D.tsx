@@ -43,6 +43,7 @@ export default function Board3D({ resetKey, cameraMode, focusSquare, onCameraMod
   const whiteMaterialRef = useRef<StandardMaterial | null>(null)
   const blackMaterialRef = useRef<StandardMaterial | null>(null)
   const pieceRootsRef = useRef<TransformNode[]>([])
+  const pieceAssetsRef = useRef<Map<string, AbstractMesh>>(new Map())
   const squareMeshesRef = useRef<Map<Square, AbstractMesh>>(new Map())
   const onSquareClickRef = useRef(onSquareClick)
   const [assetState, setAssetState] = useState('3D arena hazırlanıyor…')
@@ -157,12 +158,31 @@ export default function Board3D({ resetKey, cameraMode, focusSquare, onCameraMod
           if (match) attachSquare(mesh, Number(match[1]), Number(match[2]))
           if (mesh.getTotalVertices() > 0) shadows.addShadowCaster(mesh)
         })
-        setAssetState('BLENDER MODELİ · 3D TAŞLAR AKTİF')
+        setAssetState('BLENDER TAHTASI YÜKLENDİ')
       } catch (error) {
         if (disposed) return
         console.error('Starter board GLB could not be loaded:', error)
         addFallbackBoard()
         setAssetState('YEDEK 3D TAHTA · GLB YÜKLENEMEDİ')
+      }
+
+      try {
+        const { SceneLoader } = await import('@babylonjs/core')
+        const importedPieces = await SceneLoader.ImportMeshAsync('', '/blender-output/', 'chess-pieces.glb', scene)
+        if (disposed) return
+        importedPieces.meshes.forEach(mesh => {
+          const match = /^Piece_(white|black)_(pawn|rook|knight|bishop|queen|king)$/.exec(mesh.name)
+          if (!match || mesh.getTotalVertices() === 0) return
+          pieceAssetsRef.current.set(mesh.name, mesh)
+          mesh.setEnabled(false)
+        })
+        const loaded = pieceAssetsRef.current.size
+        setAssetState(loaded === 12 ? 'BLENDER · 12 ÖZEL SATRANÇ TAŞI AKTİF' : `BLENDER · ${loaded}/12 TAŞ MODELİ YÜKLENDİ`)
+      } catch (error) {
+        if (disposed) return
+        console.error('Chess piece GLB could not be loaded; using procedural pieces:', error)
+        pieceAssetsRef.current.clear()
+        setAssetState('YEDEK 3D TAŞLAR · BLENDER MODELİ BEKLENİYOR')
       }
       setSceneReady(true)
     })()
@@ -244,6 +264,21 @@ export default function Board3D({ resetKey, cameraMode, focusSquare, onCameraMod
       const rank = Number(piece.square[1])
       root.position.set(file - 3.5, 0.08, 3.5 - (rank - 1))
       const material = piece.color === 'w' ? whiteMaterial : blackMaterial
+      const kindName: Record<PieceView['type'], string> = { p: 'pawn', r: 'rook', n: 'knight', b: 'bishop', q: 'queen', k: 'king' }
+      const sideName = piece.color === 'w' ? 'white' : 'black'
+      const asset = pieceAssetsRef.current.get(`Piece_${sideName}_${kindName[piece.type]}`)
+      if (asset) {
+        const model = asset.clone('piece-model-' + piece.square, root)
+        if (model) {
+          model.setEnabled(true)
+          model.isPickable = true
+          model.metadata = { ...(model.metadata ?? {}), square: piece.square }
+          model.receiveShadows = true
+          shadows?.addShadowCaster(model)
+          pieceRootsRef.current.push(root)
+          return
+        }
+      }
 
       const cylinder = (name: string, top: number, bottom: number, height: number, y: number) => {
         const mesh = MeshBuilder.CreateCylinder(name, { diameterTop: top, diameterBottom: bottom, height, tessellation: 12 }, scene)
