@@ -1,5 +1,6 @@
 import { useMemo, useState } from 'react'
 import { Chess, type Square } from 'chess.js'
+import Board3D from './Board3D'
 
 const glyphs: Record<string, string> = {
   wk: '♔', wq: '♕', wr: '♖', wb: '♗', wn: '♘', wp: '♙',
@@ -12,6 +13,8 @@ export default function App() {
   const [legalTargets, setLegalTargets] = useState<Square[]>([])
   const [notice, setNotice] = useState('Beyazın sırası')
   const [orientation, setOrientation] = useState<'white' | 'black'>('white')
+  const [boardMode, setBoardMode] = useState<'2d' | '3d'>('2d')
+  const [cameraReset, setCameraReset] = useState(0)
 
   const files = useMemo(() => orientation === 'white'
     ? ['a', 'b', 'c', 'd', 'e', 'f', 'g', 'h']
@@ -40,7 +43,7 @@ export default function App() {
     if (piece && piece.color === game.turn()) {
       setSelected(square)
       setLegalTargets(game.moves({ square, verbose: true }).map(move => move.to))
-      setNotice(`${square.toUpperCase()} karesi seçildi · Hedef kareyi seç`)
+      setNotice(square.toUpperCase() + ' karesi seçildi · Hedef kareyi seç')
     } else {
       setSelected(null)
       setLegalTargets([])
@@ -65,7 +68,7 @@ export default function App() {
           <span className="brand-mark">♜</span>
           <span><strong>BATTLEGROUNDS</strong><small>CHESS</small></span>
         </a>
-        <div className="top-actions"><span className="online-dot" /> <span>PROTOTİP 0.1</span></div>
+        <div className="top-actions"><span className="online-dot" /> <span>PROTOTİP 0.2</span></div>
       </header>
 
       <section className="intro">
@@ -94,35 +97,49 @@ export default function App() {
         </aside>
 
         <div className="board-column">
-          <div className="board-heading"><span>ARENA 01</span><span>KLASİK SATRANÇ</span></div>
-          <div className="board-frame">
-            <div className="board" role="grid" aria-label="Satranç tahtası">
-              {ranks.map((rank, rowIndex) => files.map((file, colIndex) => {
-                const square = `${file}${rank}` as Square
-                const piece = game.get(square)
-                const isLight = (rowIndex + colIndex) % 2 === 0
-                const isSelected = selected === square
-                const isTarget = legalTargets.includes(square)
-                const isLastMove = game.history({ verbose: true }).slice(-1).some(move => move.from === square || move.to === square)
-                return (
-                  <button
-                    key={square}
-                    role="gridcell"
-                    aria-label={`${square}, ${piece ? (piece.color === 'w' ? 'beyaz' : 'siyah') + ' ' + piece.type : 'boş'}`}
-                    className={`square ${isLight ? 'light' : 'dark'} ${isSelected ? 'selected' : ''} ${isTarget ? 'target' : ''} ${isLastMove ? 'last-move' : ''}`}
-                    onPointerDown={(event) => { event.preventDefault(); chooseSquare(square) }}
-                  >
-                    {colIndex === 0 && <span className="rank-label">{rank}</span>}
-                    {rowIndex === 7 && <span className="file-label">{file}</span>}
-                    {piece && <span className={`piece ${piece.color === 'w' ? 'piece-white' : 'piece-black'}`}>{glyphs[piece.color + piece.type]}</span>}
-                    {isTarget && !piece && <span className="move-dot" />}
-                    {isTarget && piece && <span className="capture-ring" />}
-                  </button>
-                )
-              }))}
+          <div className="board-heading">
+            <span>ARENA 01</span>
+            <div className="board-mode-switch" role="group" aria-label="Tahta görünümü">
+              <button className={boardMode === '2d' ? 'mode-button active' : 'mode-button'} onClick={() => setBoardMode('2d')}>2D</button>
+              <button className={boardMode === '3d' ? 'mode-button active' : 'mode-button'} onClick={() => setBoardMode('3d')}>3D ARENA</button>
             </div>
+            <span>KLASİK SATRANÇ</span>
           </div>
-          <div className="board-footer"><span className="live-indicator" /> {notice}</div>
+          {boardMode === '3d' ? (
+            <div className="board-frame board-frame-3d">
+              <Board3D resetKey={cameraReset} />
+              <button className="camera-reset" onClick={() => setCameraReset(value => value + 1)}>◎ Kamerayı sıfırla</button>
+            </div>
+          ) : (
+            <div className="board-frame">
+              <div className="board" role="grid" aria-label="Satranç tahtası">
+                {ranks.map((rank, rowIndex) => files.map((file, colIndex) => {
+                  const square = (file + rank) as Square
+                  const piece = game.get(square)
+                  const isLight = (rowIndex + colIndex) % 2 === 0
+                  const isSelected = selected === square
+                  const isTarget = legalTargets.includes(square)
+                  const isLastMove = game.history({ verbose: true }).slice(-1).some(move => move.from === square || move.to === square)
+                  return (
+                    <button
+                      key={square}
+                      role="gridcell"
+                      aria-label={square + ', ' + (piece ? (piece.color === 'w' ? 'beyaz ' : 'siyah ') + piece.type : 'boş')}
+                      className={'square ' + (isLight ? 'light' : 'dark') + (isSelected ? ' selected' : '') + (isTarget ? ' target' : '') + (isLastMove ? ' last-move' : '')}
+                      onPointerDown={(event) => { event.preventDefault(); chooseSquare(square) }}
+                    >
+                      {colIndex === 0 && <span className="rank-label">{rank}</span>}
+                      {rowIndex === 7 && <span className="file-label">{file}</span>}
+                      {piece && <span className={'piece ' + (piece.color === 'w' ? 'piece-white' : 'piece-black')}>{glyphs[piece.color + piece.type]}</span>}
+                      {isTarget && !piece && <span className="move-dot" />}
+                      {isTarget && piece && <span className="capture-ring" />}
+                    </button>
+                  )
+                }))}
+              </div>
+            </div>
+          )}
+          <div className="board-footer"><span className="live-indicator" /> {boardMode === '3d' ? '3D arena · Fareyle veya dokunarak kamerayı döndür' : notice}</div>
         </div>
       </section>
 
