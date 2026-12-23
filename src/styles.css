@@ -70,3 +70,8 @@ h1{font-size:clamp(38px,7vw,66px);line-height:1.05;letter-spacing:-.065em;margin
 .audio-slider input{width:100%;accent-color:#78b5ff;cursor:pointer}
 .audio-mute{max-width:180px;margin-top:6px}
 @media(max-width:760px){.audio-console{margin:12px 0;padding:14px}.audio-mode-row{align-items:flex-start;flex-direction:column}.audio-mode-buttons{width:100%}.audio-mode{flex:1}.top-actions{gap:6px;font-size:8px}.audio-toggle{font-size:8px;padding:7px}}
+
+.camera-modes{position:absolute;top:12px;left:12px;display:flex;gap:3px;padding:4px;border:1px solid #ffffff25;border-radius:9px;background:#07111dcc;backdrop-filter:blur(12px);z-index:2}
+.camera-mode{border:0;border-radius:6px;padding:7px 8px;background:transparent;color:#aebed5;font:8px 'DM Mono',monospace;letter-spacing:.07em;cursor:pointer;touch-action:manipulation}
+.camera-mode.active{background:linear-gradient(110deg,#397ed9,#75b4ff);color:#071322;font-weight:700}
+@media(max-width:760px){.camera-modes{top:48px;left:8px;gap:2px;padding:3px}.camera-mode{padding:6px 7px;font-size:7px}}

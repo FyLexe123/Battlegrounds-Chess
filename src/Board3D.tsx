@@ -24,6 +24,9 @@ import '@babylonjs/loaders/glTF'
 type PieceView = { square: Square; type: 'p' | 'n' | 'b' | 'r' | 'q' | 'k'; color: 'w' | 'b' }
 type Board3DProps = {
   resetKey: number
+  cameraMode: 'free' | 'follow' | 'cinematic'
+  focusSquare: Square | null
+  onCameraModeChange: (mode: 'free' | 'follow' | 'cinematic') => void
   pieces: PieceView[]
   selected: Square | null
   legalTargets: Square[]
@@ -32,7 +35,7 @@ type Board3DProps = {
   checkSquare: Square | null
 }
 
-export default function Board3D({ resetKey, pieces, selected, legalTargets, lastMove, checkSquare, onSquareClick }: Board3DProps) {
+export default function Board3D({ resetKey, cameraMode, focusSquare, onCameraModeChange, pieces, selected, legalTargets, lastMove, checkSquare, onSquareClick }: Board3DProps) {
   const canvasRef = useRef<HTMLCanvasElement>(null)
   const cameraRef = useRef<ArcRotateCamera | null>(null)
   const sceneRef = useRef<Scene | null>(null)
@@ -191,6 +194,36 @@ export default function Board3D({ resetKey, pieces, selected, legalTargets, last
     camera.radius = 13
     camera.setTarget(Vector3.Zero())
   }, [resetKey])
+
+
+  useEffect(() => {
+    const camera = cameraRef.current
+    const scene = sceneRef.current
+    if (!camera || !scene || cameraMode === 'free') return
+
+    const target = focusSquare
+      ? new Vector3(focusSquare.charCodeAt(0) - 97 - 3.5, 0, 3.5 - (Number(focusSquare[1]) - 1))
+      : Vector3.Zero()
+    const targetAnimation = new Animation('camera-target-transition', 'target', 60, Animation.ANIMATIONTYPE_VECTOR3, Animation.ANIMATIONLOOPMODE_CONSTANT)
+    targetAnimation.setKeys([
+      { frame: 0, value: camera.target.clone() },
+      { frame: 34, value: target },
+    ])
+    const animations = [targetAnimation]
+
+    if (cameraMode === 'cinematic') {
+      const cinematicAlpha = -Math.PI / 2 + (lastMove ? (lastMove.to.charCodeAt(0) - lastMove.from.charCodeAt(0)) * 0.055 : 0.28)
+      const alphaAnimation = new Animation('camera-cinematic-alpha', 'alpha', 60, Animation.ANIMATIONTYPE_FLOAT, Animation.ANIMATIONLOOPMODE_CONSTANT)
+      alphaAnimation.setKeys([{ frame: 0, value: camera.alpha }, { frame: 34, value: cinematicAlpha }])
+      const betaAnimation = new Animation('camera-cinematic-beta', 'beta', 60, Animation.ANIMATIONTYPE_FLOAT, Animation.ANIMATIONLOOPMODE_CONSTANT)
+      betaAnimation.setKeys([{ frame: 0, value: camera.beta }, { frame: 34, value: 0.92 }])
+      const radiusAnimation = new Animation('camera-cinematic-radius', 'radius', 60, Animation.ANIMATIONTYPE_FLOAT, Animation.ANIMATIONLOOPMODE_CONSTANT)
+      radiusAnimation.setKeys([{ frame: 0, value: camera.radius }, { frame: 34, value: 11.4 }])
+      animations.push(alphaAnimation, betaAnimation, radiusAnimation)
+    }
+
+    scene.beginDirectAnimation(camera, animations, 0, 34, false)
+  }, [cameraMode, focusSquare, lastMove])
 
   useEffect(() => {
     const scene = sceneRef.current
@@ -364,6 +397,11 @@ export default function Board3D({ resetKey, pieces, selected, legalTargets, last
     <div className="arena-3d">
       <canvas ref={canvasRef} className="arena-canvas" aria-label="Etkileşimli 3D satranç arenası" />
       <div className="arena-state" aria-live="polite">{assetState}</div>
+      <div className="camera-modes" role="group" aria-label="Kamera modu">
+        <button className={cameraMode === 'free' ? 'camera-mode active' : 'camera-mode'} onClick={() => onCameraModeChange('free')}>SERBEST</button>
+        <button className={cameraMode === 'follow' ? 'camera-mode active' : 'camera-mode'} onClick={() => onCameraModeChange('follow')}>TAKİP</button>
+        <button className={cameraMode === 'cinematic' ? 'camera-mode active' : 'camera-mode'} onClick={() => onCameraModeChange('cinematic')}>SİNEMATİK</button>
+      </div>
       <div className="arena-tip">TAŞA DOKUN · HEDEF KAREYE DOKUN <span>•</span> SÜRÜKLE · KAMERAYI DÖNDÜR</div>
     </div>
   )
