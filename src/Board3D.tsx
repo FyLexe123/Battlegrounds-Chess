@@ -309,7 +309,7 @@ export default function Board3D({ resetKey, pieces, selected, legalTargets, last
         { frame: 30, value: squarePosition(to) },
       ])
       const easing = new CubicEase()
-      easing.setEasingMode(EasingFunction.EASEOUT)
+      easing.setEasingMode(EasingFunction.EASINGMODE_EASEOUT)
       animation.setEasingFunction(easing)
       scene.beginDirectAnimation(root, [animation], 0, 30, false)
     }
