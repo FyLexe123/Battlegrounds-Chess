@@ -52,3 +52,21 @@ h1{font-size:clamp(38px,7vw,66px);line-height:1.05;letter-spacing:-.065em;margin
 @media(max-width:760px){.app-shell{padding:0 14px 20px}.topbar{height:62px}.intro{padding:30px 0 22px}.game-layout{grid-template-columns:1fr;gap:16px}.board-column{grid-row:1}.side-panel{grid-row:2}.board-frame{padding:6px}.board-frame-3d{padding:0}.piece{font-size:clamp(22px,8.3vw,42px)}.footer{font-size:8px;flex-direction:column;align-items:center;text-align:center}.board-heading{font-size:8px}.mode-button{padding:6px 7px}.arena-state{top:8px;left:8px;font-size:7px}.camera-reset{top:8px;right:8px;padding:7px;font-size:9px}.arena-tip{bottom:8px;font-size:7px}}
 @media(min-width:761px) and (max-width:980px){.game-layout{grid-template-columns:210px minmax(0,560px);gap:22px}}
 @media(prefers-reduced-motion:no-preference){.square,.primary-button,.secondary-button,.mode-button{transition:background .12s ease,box-shadow .12s ease,transform .12s ease}.square:active{transform:scale(.96)}.primary-button:hover{filter:brightness(1.08)}}
+
+
+.audio-toggle{border:1px solid #83b8ff66;border-radius:8px;padding:7px 10px;background:#152842;color:#cfe4ff;font:9px 'DM Mono',monospace;letter-spacing:.08em;cursor:pointer}
+.audio-console{max-width:650px;margin:16px auto 0;padding:17px 19px;border:1px solid #83b8ff38;border-radius:14px;background:linear-gradient(145deg,#172943ed,#0c1627ed);box-shadow:0 18px 48px #0005;backdrop-filter:blur(16px)}
+.audio-console-head{display:flex;align-items:center;justify-content:space-between;margin-bottom:15px}
+.audio-console-head strong{display:block;margin-top:5px;font-size:13px;color:#e5f0ff}
+.audio-close{width:28px;height:28px;border:1px solid var(--line);border-radius:8px;background:#ffffff08;color:#dbe9ff;font-size:20px;cursor:pointer}
+.audio-mode-row{display:flex;align-items:center;justify-content:space-between;gap:12px;margin-bottom:14px}
+.audio-caption{font:9px 'DM Mono',monospace;letter-spacing:.12em;color:#91a8c7}
+.audio-mode-buttons{display:flex;gap:5px}
+.audio-mode{border:1px solid var(--line);border-radius:7px;padding:7px 10px;background:#ffffff08;color:#9eacc1;font:9px 'DM Mono',monospace;cursor:pointer}
+.audio-mode.active{border-color:#78b5ff99;background:#397ed933;color:#d9eaff}
+.audio-slider{display:block;margin:12px 0;color:#aebed5;font-size:10px}
+.audio-slider span{display:flex;justify-content:space-between;margin-bottom:7px}
+.audio-slider b{color:#dceaff;font:10px 'DM Mono',monospace}
+.audio-slider input{width:100%;accent-color:#78b5ff;cursor:pointer}
+.audio-mute{max-width:180px;margin-top:6px}
+@media(max-width:760px){.audio-console{margin:12px 0;padding:14px}.audio-mode-row{align-items:flex-start;flex-direction:column}.audio-mode-buttons{width:100%}.audio-mode{flex:1}.top-actions{gap:6px;font-size:8px}.audio-toggle{font-size:8px;padding:7px}}
