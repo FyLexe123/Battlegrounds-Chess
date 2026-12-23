@@ -92,8 +92,6 @@ export default function Board3D({ resetKey }: Board3DProps) {
       foundation.position.y = -0.18
       const baseMaterial = new StandardMaterial('fallback-base-material', scene)
       baseMaterial.diffuseColor = new Color3(0.025, 0.045, 0.075)
-      baseMaterial.metallic = 0.65
-      baseMaterial.roughness = 0.3
       foundation.material = baseMaterial
       shadows.addShadowCaster(foundation)
 
