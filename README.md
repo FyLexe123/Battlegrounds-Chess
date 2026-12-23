@@ -30,7 +30,7 @@ npm run build
 ```
 
 ## Blender cloud workflow and persistence
-The `Blender persistent asset pipeline` workflow runs on demand or when Blender source files change on the main branch. It installs Blender in a temporary GitHub-hosted runner, generates both an editable `.blend` project and a web-ready `.glb` asset, then commits successful outputs into `blender-output/`.
+The `Blender persistent asset pipeline` workflow runs on demand or when Blender source files change on the main branch. It installs Blender in a temporary GitHub-hosted runner, generates both an editable `.blend` project and a web-ready `.glb` asset, then commits successful outputs into `blender-output/`. The same run also creates a separate `chess-pieces.glb` containing six detailed white and black chess-piece designs for the Babylon.js runtime.
 
 Generated files committed to the repository remain in Git history. The uploaded Actions artifact is an additional 30-day convenience backup, not the only copy. The runner itself is temporary and does not stay online between jobs.
 
