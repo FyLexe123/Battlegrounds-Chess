@@ -1,0 +1,50 @@
+name: Blender FPS arena build
+
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - "blender/generate_fps_arena.py"
+      - ".github/workflows/blender-fps-arena.yml"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: blender-fps-arena-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  generate-arena:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Checkout arena generator
+        uses: actions/checkout@v4
+
+      - name: Download Blender LTS
+        run: |
+          curl --fail --location --retry 3 --output "$RUNNER_TEMP/blender.tar.xz" \
+            "https://download.blender.org/release/Blender5.2/blender-5.2.5-linux-x64.tar.xz"
+          tar -xJf "$RUNNER_TEMP/blender.tar.xz" -C "$RUNNER_TEMP"
+          echo "$RUNNER_TEMP/blender-5.2.5-linux-x64" >> "$GITHUB_PATH"
+
+      - name: Generate editable Blender scene and GLB
+        run: |
+          mkdir -p blender-output
+          "$RUNNER_TEMP/blender-5.2.5-linux-x64/blender" --background --python blender/generate_fps_arena.py -- \
+            --output blender-output/fps-arena.glb \
+            --blend-output blender-output/fps-arena.blend
+          test -s blender-output/fps-arena.glb
+          test -s blender-output/fps-arena.blend
+          ls -lh blender-output/fps-arena.*
+
+      - name: Upload arena assets
+        uses: actions/upload-artifact@v4
+        with:
+          name: battlegrounds-chess-fps-arena
+          path: |
+            blender-output/fps-arena.glb
+            blender-output/fps-arena.blend
+          if-no-files-found: error
+          retention-days: 30
