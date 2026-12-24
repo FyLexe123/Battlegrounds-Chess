@@ -413,10 +413,11 @@ export default function Board3D({ resetKey, cameraMode, focusSquare, onCameraMod
       pulse.setKeys([{ frame: 0, value: new Vector3(0.18, 0.18, 0.18) }, { frame: 28, value: new Vector3(2.05, 2.05, 2.05) }])
       const fade = new Animation('capture-fade', 'alpha', 60, Animation.ANIMATIONTYPE_FLOAT, Animation.ANIMATIONLOOPMODE_CONSTANT)
       fade.setKeys([{ frame: 0, value: 0.92 }, { frame: 28, value: 0 }])
-      scene.beginDirectAnimation(impact, [pulse, fade], 0, 28, false, 1, () => {
+      scene.beginDirectAnimation(impact, [pulse], 0, 28, false, 1, () => {
         impact.dispose()
         impactMaterial.dispose()
       })
+      scene.beginDirectAnimation(impactMaterial, [fade], 0, 28, false)
 
       const innerImpact = MeshBuilder.CreateTorus('capture-inner-impact', { diameter: 0.42, thickness: 0.035, tessellation: 32 }, scene)
       innerImpact.position.copyFrom(squarePosition(lastMove.to, 0.15))
@@ -429,10 +430,11 @@ export default function Board3D({ resetKey, cameraMode, focusSquare, onCameraMod
       innerPulse.setKeys([{ frame: 0, value: new Vector3(0.2, 0.2, 0.2) }, { frame: 20, value: new Vector3(1.5, 1.5, 1.5) }])
       const innerFade = new Animation('capture-inner-fade', 'alpha', 60, Animation.ANIMATIONTYPE_FLOAT, Animation.ANIMATIONLOOPMODE_CONSTANT)
       innerFade.setKeys([{ frame: 0, value: 0.8 }, { frame: 20, value: 0 }])
-      scene.beginDirectAnimation(innerImpact, [innerPulse, innerFade], 0, 20, false, 1, () => {
+      scene.beginDirectAnimation(innerImpact, [innerPulse], 0, 20, false, 1, () => {
         innerImpact.dispose()
         innerMaterial.dispose()
       })
+      scene.beginDirectAnimation(innerMaterial, [innerFade], 0, 20, false)
     }
   }, [lastMove, sceneReady, pieces])
 
