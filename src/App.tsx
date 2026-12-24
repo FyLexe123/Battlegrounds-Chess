@@ -26,6 +26,12 @@ export default function App() {
   const [musicVolume, setMusicVolume] = useState(0.34)
   const [effectsVolume, setEffectsVolume] = useState(0.62)
   const [musicMode, setMusicMode] = useState<MusicMode>('match')
+  const [theme, setTheme] = useState<'light' | 'dark'>(() => window.localStorage.getItem('battlegrounds-theme') === 'dark' ? 'dark' : 'light')
+
+  useEffect(() => {
+    document.documentElement.dataset.theme = theme
+    window.localStorage.setItem('battlegrounds-theme', theme)
+  }, [theme])
 
   useEffect(() => () => audioRef.current?.dispose(), [])
 
@@ -119,7 +125,7 @@ export default function App() {
           <span className="brand-mark">♜</span>
           <span><strong>BATTLEGROUNDS</strong><small>CHESS</small></span>
         </a>
-        <div className="top-actions"><button className="audio-toggle" onClick={() => audioEnabled ? setAudioPanelOpen(value => !value) : void activateAudio()}>{audioEnabled ? '♫ SES AYARLARI' : '♫ SESİ ETKİNLEŞTİR'}</button><span className="online-dot" /> <span>PROTOTİP 0.3</span></div>
+        <div className="top-actions"><button className="theme-toggle" onClick={() => setTheme(value => value === 'light' ? 'dark' : 'light')} aria-label={theme === 'light' ? 'Koyu temaya geç' : 'Açık temaya geç'}>{theme === 'light' ? '☾ KOYU TEMA' : '☀ AÇIK TEMA'}</button><button className="audio-toggle" onClick={() => audioEnabled ? setAudioPanelOpen(value => !value) : void activateAudio()}>{audioEnabled ? '♫ SES AYARLARI' : '♫ SESİ ETKİNLEŞTİR'}</button><span className="online-dot" /> <span>PROTOTİP 0.3</span></div>
       </header>
 
       {audioPanelOpen && <section className="audio-console" aria-label="Ses ayarları">
@@ -169,7 +175,7 @@ export default function App() {
           </div>
           {boardMode === '3d' ? (
             <div className="board-frame board-frame-3d">
-              <Board3D resetKey={cameraReset} cameraMode={cameraMode} focusSquare={selected ?? lastMove?.to ?? 'e4'} onCameraModeChange={setCameraMode} pieces={pieces} selected={selected} legalTargets={legalTargets} lastMove={lastMove} checkSquare={game.isCheck() ? pieces.find(piece => piece.type === 'k' && piece.color === game.turn())?.square ?? null : null} onSquareClick={chooseSquare} />
+              <Board3D theme={theme} resetKey={cameraReset} cameraMode={cameraMode} focusSquare={selected ?? lastMove?.to ?? 'e4'} onCameraModeChange={setCameraMode} pieces={pieces} selected={selected} legalTargets={legalTargets} lastMove={lastMove} checkSquare={game.isCheck() ? pieces.find(piece => piece.type === 'k' && piece.color === game.turn())?.square ?? null : null} onSquareClick={chooseSquare} />
               <button className="camera-reset" onClick={() => setCameraReset(value => value + 1)}>◎ Kamerayı sıfırla</button>
             </div>
           ) : (

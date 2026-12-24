@@ -23,6 +23,7 @@ import '@babylonjs/loaders/glTF'
 
 type PieceView = { square: Square; type: 'p' | 'n' | 'b' | 'r' | 'q' | 'k'; color: 'w' | 'b' }
 type Board3DProps = {
+  theme: 'light' | 'dark'
   resetKey: number
   cameraMode: 'free' | 'follow' | 'cinematic'
   focusSquare: Square | null
@@ -35,7 +36,7 @@ type Board3DProps = {
   checkSquare: Square | null
 }
 
-export default function Board3D({ resetKey, cameraMode, focusSquare, onCameraModeChange, pieces, selected, legalTargets, lastMove, checkSquare, onSquareClick }: Board3DProps) {
+export default function Board3D({ theme, resetKey, cameraMode, focusSquare, onCameraModeChange, pieces, selected, legalTargets, lastMove, checkSquare, onSquareClick }: Board3DProps) {
   const canvasRef = useRef<HTMLCanvasElement>(null)
   const cameraRef = useRef<ArcRotateCamera | null>(null)
   const sceneRef = useRef<Scene | null>(null)
@@ -62,7 +63,7 @@ export default function Board3D({ resetKey, cameraMode, focusSquare, onCameraMod
     engine.setHardwareScalingLevel(isCompactDevice ? 1.12 : 1)
     const scene = new Scene(engine)
     sceneRef.current = scene
-    scene.clearColor = new Color4(0.025, 0.04, 0.07, 1)
+    scene.clearColor = theme === 'light' ? new Color4(0.78, 0.84, 0.92, 1) : new Color4(0.025, 0.04, 0.07, 1)
 
     const camera = new ArcRotateCamera('arena-camera', -Math.PI / 2, 1.12, 13, Vector3.Zero(), scene)
     camera.lowerRadiusLimit = 9
@@ -77,7 +78,7 @@ export default function Board3D({ resetKey, cameraMode, focusSquare, onCameraMod
     const ambient = new HemisphericLight('arena-ambient', new Vector3(0, 1, 0), scene)
     ambient.intensity = 0.68
     ambient.diffuse = new Color3(0.72, 0.82, 1)
-    ambient.groundColor = new Color3(0.075, 0.105, 0.17)
+    ambient.groundColor = theme === 'light' ? new Color3(0.38, 0.44, 0.54) : new Color3(0.075, 0.105, 0.17)
 
     const keyLight = new DirectionalLight('arena-key-light', new Vector3(-0.55, -1, -0.45), scene)
     keyLight.position = new Vector3(-7, 13, -8)
@@ -112,7 +113,7 @@ export default function Board3D({ resetKey, cameraMode, focusSquare, onCameraMod
     const floor = MeshBuilder.CreateGround('arena-floor', { width: 160, height: 160 }, scene)
     floor.position.y = -0.43
     const floorMaterial = new StandardMaterial('arena-floor-material', scene)
-    floorMaterial.diffuseColor = new Color3(0.025, 0.04, 0.065)
+    floorMaterial.diffuseColor = theme === 'light' ? new Color3(0.52, 0.59, 0.69) : new Color3(0.025, 0.04, 0.065)
     floorMaterial.specularColor = new Color3(0.18, 0.24, 0.34)
     floor.material = floorMaterial
     floor.receiveShadows = true
@@ -213,6 +214,16 @@ export default function Board3D({ resetKey, cameraMode, focusSquare, onCameraMod
       engine.dispose()
     }
   }, [])
+
+  useEffect(() => {
+    const scene = sceneRef.current
+    if (!scene) return
+    scene.clearColor = theme === 'light' ? new Color4(0.78, 0.84, 0.92, 1) : new Color4(0.025, 0.04, 0.07, 1)
+    const ambient = scene.getLightByName('arena-ambient') as HemisphericLight | null
+    if (ambient) ambient.groundColor = theme === 'light' ? new Color3(0.38, 0.44, 0.54) : new Color3(0.075, 0.105, 0.17)
+    const floorMaterial = scene.getMaterialByName('arena-floor-material') as StandardMaterial | null
+    if (floorMaterial) floorMaterial.diffuseColor = theme === 'light' ? new Color3(0.52, 0.59, 0.69) : new Color3(0.025, 0.04, 0.065)
+  }, [theme])
 
   useEffect(() => {
     const camera = cameraRef.current
