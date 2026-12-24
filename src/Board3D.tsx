@@ -57,7 +57,9 @@ export default function Board3D({ resetKey, cameraMode, focusSquare, onCameraMod
     const canvas = canvasRef.current
     if (!canvas) return
 
-    const engine = new Engine(canvas, true, { antialias: true, stencil: true, preserveDrawingBuffer: false })
+    const isCompactDevice = window.matchMedia('(max-width: 760px)').matches
+    const engine = new Engine(canvas, true, { antialias: true, stencil: true, preserveDrawingBuffer: false, powerPreference: 'high-performance' })
+    engine.setHardwareScalingLevel(isCompactDevice ? 1.12 : 1)
     const scene = new Scene(engine)
     sceneRef.current = scene
     scene.clearColor = new Color4(0.025, 0.04, 0.07, 1)
@@ -73,20 +75,26 @@ export default function Board3D({ resetKey, cameraMode, focusSquare, onCameraMod
     cameraRef.current = camera
 
     const ambient = new HemisphericLight('arena-ambient', new Vector3(0, 1, 0), scene)
-    ambient.intensity = 0.78
+    ambient.intensity = 0.68
     ambient.diffuse = new Color3(0.72, 0.82, 1)
-    ambient.groundColor = new Color3(0.12, 0.16, 0.24)
+    ambient.groundColor = new Color3(0.075, 0.105, 0.17)
 
     const keyLight = new DirectionalLight('arena-key-light', new Vector3(-0.55, -1, -0.45), scene)
     keyLight.position = new Vector3(-7, 13, -8)
-    keyLight.intensity = 2.1
+    keyLight.intensity = 2.0
     keyLight.shadowMinZ = 1
     keyLight.shadowMaxZ = 35
 
-    const shadows = new ShadowGenerator(1024, keyLight)
+    const rimLight = new DirectionalLight('arena-rim-light', new Vector3(0.65, -0.42, 0.58), scene)
+    rimLight.position = new Vector3(8, 7, 6)
+    rimLight.intensity = 0.62
+    rimLight.diffuse = new Color3(0.32, 0.62, 1)
+    rimLight.specular = new Color3(0.5, 0.72, 1)
+
+    const shadows = new ShadowGenerator(isCompactDevice ? 768 : 1536, keyLight)
     shadows.useBlurExponentialShadowMap = true
-    shadows.blurKernel = 24
-    shadows.setDarkness(0.32)
+    shadows.blurKernel = isCompactDevice ? 18 : 28
+    shadows.setDarkness(0.28)
     shadowsRef.current = shadows
 
     const whiteMaterial = new StandardMaterial('white-chess-metal', scene)
@@ -394,18 +402,39 @@ export default function Board3D({ resetKey, cameraMode, focusSquare, onCameraMod
     }
 
     if (lastMove.captured) {
-      const impact = MeshBuilder.CreateTorus('capture-impact', { diameter: 0.72, thickness: 0.055, tessellation: 32 }, scene)
-      impact.position.copyFrom(squarePosition(lastMove.to, 0.12))
+      const impact = MeshBuilder.CreateTorus('capture-impact', { diameter: 0.78, thickness: 0.065, tessellation: 40 }, scene)
+      impact.position.copyFrom(squarePosition(lastMove.to, 0.13))
       const impactMaterial = new StandardMaterial('capture-impact-material', scene)
-      impactMaterial.diffuseColor = new Color3(0.25, 0.72, 1)
-      impactMaterial.emissiveColor = new Color3(0.08, 0.34, 0.8)
+      impactMaterial.diffuseColor = new Color3(0.32, 0.78, 1)
+      impactMaterial.emissiveColor = new Color3(0.12, 0.48, 1)
+      impactMaterial.alpha = 0.92
       impact.material = impactMaterial
       const pulse = new Animation('capture-pulse', 'scaling', 60, Animation.ANIMATIONTYPE_VECTOR3, Animation.ANIMATIONLOOPMODE_CONSTANT)
-      pulse.setKeys([{ frame: 0, value: new Vector3(0.15, 0.15, 0.15) }, { frame: 24, value: new Vector3(2.2, 2.2, 2.2) }])
-      scene.beginDirectAnimation(impact, [pulse], 0, 24, false, 1, () => {
+      pulse.setKeys([{ frame: 0, value: new Vector3(0.18, 0.18, 0.18) }, { frame: 28, value: new Vector3(2.05, 2.05, 2.05) }])
+      const fade = new Animation('capture-fade', 'alpha', 60, Animation.ANIMATIONTYPE_FLOAT, Animation.ANIMATIONLOOPMODE_CONSTANT)
+      fade.setKeys([{ frame: 0, value: 0.92 }, { frame: 28, value: 0 }])
+      scene.beginDirectAnimation(impact, [pulse], 0, 28, false, 1, () => {
         impact.dispose()
         impactMaterial.dispose()
       })
+      scene.beginDirectAnimation(impactMaterial, [fade], 0, 28, false)
+
+      const innerImpact = MeshBuilder.CreateTorus('capture-inner-impact', { diameter: 0.42, thickness: 0.035, tessellation: 32 }, scene)
+      innerImpact.position.copyFrom(squarePosition(lastMove.to, 0.15))
+      const innerMaterial = new StandardMaterial('capture-inner-material', scene)
+      innerMaterial.diffuseColor = new Color3(0.72, 0.9, 1)
+      innerMaterial.emissiveColor = new Color3(0.28, 0.62, 1)
+      innerMaterial.alpha = 0.8
+      innerImpact.material = innerMaterial
+      const innerPulse = new Animation('capture-inner-pulse', 'scaling', 60, Animation.ANIMATIONTYPE_VECTOR3, Animation.ANIMATIONLOOPMODE_CONSTANT)
+      innerPulse.setKeys([{ frame: 0, value: new Vector3(0.2, 0.2, 0.2) }, { frame: 20, value: new Vector3(1.5, 1.5, 1.5) }])
+      const innerFade = new Animation('capture-inner-fade', 'alpha', 60, Animation.ANIMATIONTYPE_FLOAT, Animation.ANIMATIONLOOPMODE_CONSTANT)
+      innerFade.setKeys([{ frame: 0, value: 0.8 }, { frame: 20, value: 0 }])
+      scene.beginDirectAnimation(innerImpact, [innerPulse], 0, 20, false, 1, () => {
+        innerImpact.dispose()
+        innerMaterial.dispose()
+      })
+      scene.beginDirectAnimation(innerMaterial, [innerFade], 0, 20, false)
     }
   }, [lastMove, sceneReady, pieces])
 
