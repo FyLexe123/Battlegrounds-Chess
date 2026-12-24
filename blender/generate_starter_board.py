@@ -142,9 +142,9 @@ def horse_silhouette(name, mat, accent):
     bpy.context.collection.objects.link(obj)
     bevel(obj, 0.035, 4)
     # Eye and bridle details are separate inlaid pieces, joined into the final asset.
-    sphere("Knight | polished eye", (0.12, -0.166, 0.68), (0.035, 0.018, 0.035), accent, 24, 16)
-    cube("Knight | cheek guard", (0.12, -0.17, 0.43), (0.24, 0.025, 0.035), accent, 0.012)
-    return [obj]
+    eye = sphere("Knight | polished eye", (0.12, -0.166, 0.68), (0.035, 0.018, 0.035), accent, 24, 16)
+    cheek = cube("Knight | cheek guard", (0.12, -0.17, 0.43), (0.24, 0.025, 0.035), accent, 0.012)
+    return [obj, eye, cheek]
 
 
 def create_piece(kind, color, body, trim, jewel):
