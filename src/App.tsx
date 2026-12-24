@@ -18,6 +18,8 @@ export default function App() {
   const [cameraReset, setCameraReset] = useState(0)
   const [cameraMode, setCameraMode] = useState<'free' | 'follow' | 'cinematic'>('follow')
   const [lastMove, setLastMove] = useState<Move | null>(null)
+  const [duelMove, setDuelMove] = useState<Move | null>(null)
+  const [duelMessage, setDuelMessage] = useState('Rakip taşla karşı karşıyasın.')
   const audioRef = useRef<AudioEngine | null>(null)
   const [audioEnabled, setAudioEnabled] = useState(false)
   const [audioPanelOpen, setAudioPanelOpen] = useState(false)
@@ -71,6 +73,14 @@ export default function App() {
 
     if (selected && legalTargets.includes(square)) {
       try {
+        const candidate = game.moves({ square: selected, verbose: true }).find(move => move.to === square)
+        if (candidate?.captured) {
+          setDuelMove(candidate)
+          setDuelMessage('Rakip taşla karşı karşıyasın. Düelloyu kazan ve kareyi ele geçir!')
+          setSelected(null)
+          setLegalTargets([])
+          return
+        }
         const playedMove = game.move({ from: selected, to: square, promotion: 'q' })
         setLastMove(playedMove)
         setCameraMode(playedMove.captured || game.isCheck() ? 'cinematic' : 'follow')
@@ -103,8 +113,24 @@ export default function App() {
     }
   }
 
+  function resolveDuel(won: boolean) {
+    if (!duelMove) return
+    if (!won) {
+      setDuelMessage('Düello kaybedildi. Rakip kareyi korudu.')
+      window.setTimeout(() => { setDuelMove(null); setNotice('Düello kaybedildi · Hamle iptal edildi') }, 1100)
+      return
+    }
+    const playedMove = game.move({ from: duelMove.from, to: duelMove.to, promotion: 'q' })
+    setLastMove(playedMove)
+    setGame(new Chess(game.fen()))
+    setDuelMove(null)
+    setNotice('Düello kazanıldı · ' + playedMove.san)
+    audioRef.current?.playMove(true)
+  }
+
   function resetGame() {
     setGame(new Chess())
+    setDuelMove(null)
     setLastMove(null)
     setCameraMode('follow')
     audioRef.current?.setMode('match')
@@ -210,6 +236,12 @@ export default function App() {
           <div className="board-footer"><span className="live-indicator" /> {boardMode === '3d' ? '3D arena · Fareyle veya dokunarak kamerayı döndür' : notice}</div>
         </div>
       </section>
+
+      {duelMove && <section className="fps-duel" role="dialog" aria-modal="true" aria-label="Taş düellosu">
+        <div className="duel-hud"><span>FPS CHESS · DUEL</span><span>HEDEF: {duelMove.to.toUpperCase()}</span></div>
+        <div className="duel-scene"><div className="duel-opponent"><span className="duel-piece">{glyphs[(duelMove.color === 'w' ? 'b' : 'w') + (duelMove.captured ?? 'p')]}</span><span className="duel-label">RAKİP TAŞ</span></div><div className="duel-crosshair">+</div><div className="duel-weapon"/><div className="duel-floor"/></div>
+        <div className="duel-panel"><strong>TAŞ DÜELLOSU</strong><p>{duelMessage}</p><div className="duel-actions"><button className="primary-button" onClick={() => resolveDuel(true)}>DÜELLOYU KAZAN · HAMLE YAP</button><button className="secondary-button" onClick={() => resolveDuel(false)}>GERİ ÇEKİL</button></div><small>İLK PROTOTİP · FPS KONTROLLERİ GELİŞTİRİLECEK</small></div>
+      </section>}
 
       <footer className="footer"><span> BATTLEGROUNDS CHESS</span><span>KLASİK SATRANÇ KURALLARI · HER TUR TEK TAŞ</span></footer>
     </main>
