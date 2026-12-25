@@ -67,7 +67,7 @@ export default function Board3D({ theme, resetKey, cameraMode, focusSquare, onCa
 
     const camera = new ArcRotateCamera('arena-camera', -Math.PI / 2, 1.12, 13, Vector3.Zero(), scene)
     camera.lowerRadiusLimit = 9
-    camera.upperRadiusLimit = 22
+    camera.upperRadiusLimit = 28
     camera.wheelPrecision = 42
     camera.pinchDeltaPercentage = 0.012
     camera.panningSensibility = 0
@@ -111,7 +111,7 @@ export default function Board3D({ theme, resetKey, cameraMode, focusSquare, onCa
     blackMaterialRef.current = blackMaterial
 
     const floor = MeshBuilder.CreateGround('arena-floor', { width: 160, height: 160 }, scene)
-    floor.position.y = -0.43
+    floor.position.y = -1.15
     const floorMaterial = new StandardMaterial('arena-floor-material', scene)
     floorMaterial.diffuseColor = theme === 'light' ? new Color3(0.52, 0.59, 0.69) : new Color3(0.025, 0.04, 0.065)
     floorMaterial.specularColor = new Color3(0.18, 0.24, 0.34)
@@ -157,6 +157,26 @@ export default function Board3D({ theme, resetKey, cameraMode, focusSquare, onCa
 
     let disposed = false
     void (async () => {
+      let fpsArenaLoaded = false
+      try {
+        const { SceneLoader } = await import('@babylonjs/core')
+        const arena = await SceneLoader.ImportMeshAsync('', '/blender-output/', 'fps-arena.glb', scene)
+        if (disposed) return
+        const arenaRoot = arena.meshes.find(mesh => mesh.name === '__root__') ?? arena.meshes[0]
+        if (arenaRoot) arenaRoot.position.y = -0.5
+        arena.meshes.forEach(mesh => {
+          mesh.isPickable = false
+          mesh.receiveShadows = true
+          if (mesh.getTotalVertices() > 0) shadows.addShadowCaster(mesh)
+        })
+        fpsArenaLoaded = true
+        setAssetState('BLENDER FPS ARENASI YÜKLENDİ')
+      } catch (error) {
+        if (disposed) return
+        console.error('FPS arena GLB could not be loaded:', error)
+        setAssetState('FPS ARENASI BEKLENİYOR · BLENDER TAHTASI YÜKLENECEK')
+      }
+
       try {
         const { SceneLoader } = await import('@babylonjs/core')
         const imported = await SceneLoader.ImportMeshAsync('', '/blender-output/', 'starter-board.glb', scene)
@@ -167,7 +187,7 @@ export default function Board3D({ theme, resetKey, cameraMode, focusSquare, onCa
           if (match) attachSquare(mesh, Number(match[1]), Number(match[2]))
           if (mesh.getTotalVertices() > 0) shadows.addShadowCaster(mesh)
         })
-        setAssetState('BLENDER TAHTASI YÜKLENDİ')
+        setAssetState(fpsArenaLoaded ? 'BLENDER FPS ARENASI + TAHTA YÜKLENDİ' : 'BLENDER TAHTASI YÜKLENDİ')
       } catch (error) {
         if (disposed) return
         console.error('Starter board GLB could not be loaded:', error)
@@ -186,7 +206,7 @@ export default function Board3D({ theme, resetKey, cameraMode, focusSquare, onCa
           mesh.setEnabled(false)
         })
         const loaded = pieceAssetsRef.current.size
-        setAssetState(loaded === 12 ? 'BLENDER · 12 ÖZEL SATRANÇ TAŞI AKTİF' : `BLENDER · ${loaded}/12 TAŞ MODELİ YÜKLENDİ`)
+        setAssetState(fpsArenaLoaded ? `FPS ARENASI · BLENDER · ${loaded}/12 TAŞ MODELİ` : loaded === 12 ? 'BLENDER · 12 ÖZEL SATRANÇ TAŞI AKTİF' : `BLENDER · ${loaded}/12 TAŞ MODELİ YÜKLENDİ`)
       } catch (error) {
         if (disposed) return
         console.error('Chess piece GLB could not be loaded; using procedural pieces:', error)
@@ -230,7 +250,7 @@ export default function Board3D({ theme, resetKey, cameraMode, focusSquare, onCa
     if (!camera || resetKey === 0) return
     camera.alpha = -Math.PI / 2
     camera.beta = 1.12
-    camera.radius = 13
+    camera.radius = 16.5
     camera.setTarget(Vector3.Zero())
   }, [resetKey])
 
