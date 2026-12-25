@@ -8,7 +8,7 @@ on:
       - ".github/workflows/blender-fps-arena.yml"
 
 permissions:
-  contents: read
+  contents: write
 
 concurrency:
   group: blender-fps-arena-${{ github.event.pull_request.number }}
@@ -46,6 +46,18 @@ jobs:
           test -s blender-output/fps-arena.glb
           test -s blender-output/fps-arena.blend
           ls -lh blender-output/fps-arena.*
+
+      - name: Publish GLB to preview branch
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add blender-output/fps-arena.glb
+          if ! git diff --cached --quiet; then
+            git commit -m "build(blender): publish generated FPS arena GLB"
+            git push origin HEAD:"refs/heads/${GITHUB_HEAD_REF}"
+          fi
 
       - name: Upload arena assets
         uses: actions/upload-artifact@v4
