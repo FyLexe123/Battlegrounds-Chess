@@ -8,7 +8,7 @@
     "build": "tsc -b && vite build",
     "preview": "vite preview --host 0.0.0.0",
     "typecheck": "tsc -b",
-    "prebuild": "node -e \"const fs=require('node:fs'); const src='blender-output'; const dst='public/blender-output'; fs.mkdirSync(dst,{recursive:true}); for (const name of ['starter-board.glb','chess-pieces.glb','fps-arena.glb']) { const from=src+'/'+name; if (!fs.existsSync(from)) throw new Error('Missing Blender asset: '+from); fs.copyFileSync(from,dst+'/'+name); }\""
+    "prebuild": "node -e \"const fs=require('node:fs'); const src='blender-output'; const dst='public/blender-output'; fs.mkdirSync(dst,{recursive:true}); for (const name of ['starter-board.glb','chess-pieces.glb']) { const from=src+'/'+name; if (!fs.existsSync(from)) throw new Error('Missing Blender asset: '+from); fs.copyFileSync(from,dst+'/'+name); } const arena=src+'/fps-arena.glb'; if (fs.existsSync(arena)) fs.copyFileSync(arena,dst+'/fps-arena.glb');\""
   },
   "dependencies": {
     "@babylonjs/core": "^8.32.0",
