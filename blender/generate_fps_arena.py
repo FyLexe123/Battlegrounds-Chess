@@ -98,7 +98,7 @@ bpy.ops.object.camera_add(location=(23,-28,23)); cam=bpy.context.object; cam.nam
 cam.rotation_euler=(Vector((0,0,1.5))-cam.location).to_track_quat("-Z","Y").to_euler()
 cam.data.lens=42; bpy.context.scene.camera=cam
 # Render setup and export selected scene as glTF binary
-scene=bpy.context.scene; scene.render.engine="BLENDER_EEVEE_NEXT"
+scene=bpy.context.scene; scene.render.engine="BLENDER_EEVEE"
 scene.render.resolution_x=1440; scene.render.resolution_y=900; scene.render.resolution_percentage=100
 scene.render.image_settings.file_format="PNG"
 bpy.ops.wm.save_as_mainfile(filepath=out_blend)
