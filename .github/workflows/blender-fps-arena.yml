@@ -1,0 +1,70 @@
+name: Blender FPS arena build
+
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - "blender/generate_fps_arena.py"
+      - ".github/workflows/blender-fps-arena.yml"
+
+permissions:
+  contents: write
+
+concurrency:
+  group: blender-fps-arena-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  generate-arena:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Checkout arena generator (SHA-256 repository)
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: |
+          git init --object-format=sha256
+          git remote add origin "https://github.com/${GITHUB_REPOSITORY}.git"
+          AUTH_HEADER="$(printf 'x-access-token:%s' "$GITHUB_TOKEN" | base64 -w0)"
+          git config http.https://github.com/.extraheader "AUTHORIZATION: basic $AUTH_HEADER"
+          git fetch --no-tags --depth=1 origin "refs/heads/${GITHUB_HEAD_REF}"
+          git checkout -B arena-build FETCH_HEAD
+
+      - name: Download Blender LTS
+        run: |
+          curl --fail --location --retry 3 --output "$RUNNER_TEMP/blender.tar.xz" \
+            "https://download.blender.org/release/Blender5.2/blender-5.2.5-linux-x64.tar.xz"
+          tar -xJf "$RUNNER_TEMP/blender.tar.xz" -C "$RUNNER_TEMP"
+          echo "$RUNNER_TEMP/blender-5.2.5-linux-x64" >> "$GITHUB_PATH"
+
+      - name: Generate editable Blender scene and GLB
+        run: |
+          mkdir -p blender-output
+          "$RUNNER_TEMP/blender-5.2.5-linux-x64/blender" --background --python blender/generate_fps_arena.py -- \
+            --output blender-output/fps-arena.glb \
+            --blend-output blender-output/fps-arena.blend
+          test -s blender-output/fps-arena.glb
+          test -s blender-output/fps-arena.blend
+          ls -lh blender-output/fps-arena.*
+
+      - name: Publish GLB to preview branch
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add -f blender-output/fps-arena.glb
+          if ! git diff --cached --quiet; then
+            git commit -m "build(blender): publish generated FPS arena GLB"
+            git push origin HEAD:"refs/heads/${GITHUB_HEAD_REF}"
+          fi
+
+      - name: Upload arena assets
+        uses: actions/upload-artifact@v4
+        with:
+          name: battlegrounds-chess-fps-arena
+          path: |
+            blender-output/fps-arena.glb
+            blender-output/fps-arena.blend
+          if-no-files-found: error
+          retention-days: 30
